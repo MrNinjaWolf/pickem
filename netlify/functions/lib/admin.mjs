@@ -49,6 +49,18 @@ export async function setPassword(username, password) {
   await call('accounts:update', {localId: user.localId, password});
 }
 
+/** Marks a login as an administrator (a custom claim, so it's inside every ID token and the database rules can check
+ *  it). The login sees it after its next token refresh. Throws "NO_SUCH_USER" if the login doesn't exist. */
+export async function setAdminMark(username, on = true) {
+  const found = await call('accounts:lookup', {email: [username + DOMAIN]});
+  const user = (found.users || [])[0];
+  if (!user) throw new Error('NO_SUCH_USER');
+  let attrs = {};
+  try { attrs = JSON.parse(user.customAttributes || '{}') || {}; } catch (e) { /* none yet */ }
+  if (on) attrs.admin = true; else delete attrs.admin;
+  await call('accounts:update', {localId: user.localId, customAttributes: JSON.stringify(attrs)});
+}
+
 /** Creates a login (used by the Admin tab, so public sign-up can be switched off). Throws "EMAIL_EXISTS" if taken. */
 export async function createUser(username, password) {
   await call('accounts', {email: username + DOMAIN, password, emailVerified: false});

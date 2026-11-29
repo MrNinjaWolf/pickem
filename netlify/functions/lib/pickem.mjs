@@ -14,7 +14,10 @@ import {ESPN_NFL, periodsFrom, periodOrder as order, parseGame, winner, computeS
 export {periodsFrom};
 
 const E = k => (process.env[k] || '').trim();
-export const DOMAIN = '@pickem.app', ADMIN = 'dakota', MAILER = 'mailer';
+export const DOMAIN = '@pickem.app', MAILER = 'mailer';
+/** The first administrator: PICKEM_ADMIN in Netlify (dakota unless set). Installing the database rules marks this
+ *  login as an administrator; after that the mark on a login is what counts (the rules check it). */
+export const ADMIN = (E('PICKEM_ADMIN') || 'dakota').toLowerCase();
 const DB_REQUIRED = ['PICKEM_DB_URL', 'PICKEM_API_KEY', 'PICKEM_MAILER_PASSWORD'];
 const REQUIRED = [...DB_REQUIRED, 'GMAIL_USER', 'GMAIL_APP_PASSWORD'];
 /** Settings missing for emails and notifications. */
@@ -49,10 +52,26 @@ export async function whoIs(idToken) {
   const j = await post(`${AUTH()}/v1/accounts:lookup?key=${encodeURIComponent(E('PICKEM_API_KEY'))}`, {idToken});
   return ((j.users && j.users[0] && j.users[0].email) || '').toLowerCase();
 }
+/** The claims inside an ID token (only trusted after Firebase has accepted the token, as caller() does). */
+export function tokenClaims(idToken) {
+  try { return JSON.parse(Buffer.from(String(idToken).split('.')[1], 'base64url').toString('utf8')) || {}; } catch (e) { return {}; }
+}
+/** Who sent a request: {user, admin}. user is '' for an invalid or expired token. admin: the login carries the
+ *  administrator mark, or it is the first administrator (PICKEM_ADMIN), who may not have the mark yet. */
+export async function caller(idToken) {
+  let email = '';
+  try { email = idToken ? await whoIs(idToken) : ''; } catch (e) { /* invalid or expired */ }
+  if (!email.endsWith(DOMAIN)) return {user: '', admin: false};
+  const user = email.slice(0, -DOMAIN.length);
+  return {user, admin: user !== MAILER && (tokenClaims(idToken).admin === true || user === ADMIN)};
+}
+/** Database access signed with a login's ID token: q(method, path, body, params), params being REST query options
+ *  such as {shallow: true} or {orderBy: '"$key"', startAt: '"2026-"'}. */
 export function database(token) {
   const base = E('PICKEM_DB_URL').replace(/\/+$/, ''), ns = E('PICKEM_DB_NS');
-  return async (method, path, body) => {
-    const r = await fetch(`${base}${path}.json?auth=${encodeURIComponent(token)}${ns ? '&ns=' + encodeURIComponent(ns) : ''}`, {
+  return async (method, path, body, params) => {
+    const qs = new URLSearchParams({...(params || {}), auth: token, ...(ns ? {ns} : {})});
+    const r = await fetch(`${base}${path}.json?${qs}`, {
       method, headers: body === undefined ? {} : {'content-type': 'application/json'}, body: body === undefined ? undefined : JSON.stringify(body)});
     if (!r.ok) throw new Error(`database ${method} ${path}: HTTP ${r.status}`);
     return r.json();
@@ -95,9 +114,17 @@ async function nearbyWeeks() {
 }
 
 // ---------------------------------------------------------------- email
-export function mailer() {
-  if (E('SMTP_HOST')) return nodemailer.createTransport({host: E('SMTP_HOST'), port: +E('SMTP_PORT') || 25, secure: false, ignoreTLS: true});
-  return nodemailer.createTransport({service: 'gmail', auth: {user: E('GMAIL_USER'), pass: E('GMAIL_APP_PASSWORD').replace(/\s+/g, '')}});
+/** The Gmail connection. pool: reuse a few connections for many emails (close() it when done). */
+export function mailer({pool = false} = {}) {
+  const many = pool ? {pool: true, maxConnections: 3} : {};
+  if (E('SMTP_HOST')) return nodemailer.createTransport({...many, host: E('SMTP_HOST'), port: +E('SMTP_PORT') || 25, secure: false, ignoreTLS: true});
+  return nodemailer.createTransport({...many, service: 'gmail', auth: {user: E('GMAIL_USER'), pass: E('GMAIL_APP_PASSWORD').replace(/\s+/g, '')}});
+}
+/** Runs fn for every item, a few at a time, so a run with many players finishes well inside Netlify's time limit. */
+async function each(list, fn, limit = 4) {
+  const items = [...list];
+  let i = 0;
+  await Promise.all(Array.from({length: Math.min(limit, items.length)}, async () => { while (i < items.length) await fn(items[i++]); }));
 }
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const et = t => new Date(t).toLocaleString('en-US', {timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) + ' ET';
@@ -194,7 +221,7 @@ function untilText(ms) {
   const dd = Math.round(m / 1440); return `in about ${dd} day${dd === 1 ? '' : 's'}`;
 }
 /** Reminders due now for a week: for each group (the whole week, or each game day), the closest reminder time that has arrived. */
-function reminderSlots(w, s, t) {
+export function reminderSlots(w, s, t) {
   const groups = [];
   if (s.everyGameDay) {
     const by = {};
@@ -290,21 +317,39 @@ export async function fillKickoffs(q, kick, picks, log = () => {}) {
   }));
 }
 
-/** Loads everything a run needs. */
-async function loadState(q) {
-  const [access, emails, leagues, sent, kick, subs, settings, final, prefs] = await Promise.all(
-    ['/access', '/emails', '/leagues', '/mail/sent', '/kickoffs', '/push', '/settings/notify', '/mail/final', '/prefs'].map(p => q('GET', p).catch(() => null)));
+/** Each database's player list and, for one season, its picks (older seasons aren't needed, so they're not downloaded). */
+async function loadLeagues(q, season) {
+  const names = Object.keys((await q('GET', '/leagues', undefined, {shallow: true}).catch(() => null)) || {}), out = {};
+  await Promise.all(names.map(async lg => {
+    const base = `/leagues/${encodeURIComponent(lg)}`;
+    const [profiles, picks] = await Promise.all([q('GET', base + '/profiles').catch(() => null),
+      season ? q('GET', base + '/picks', undefined, {orderBy: '"$key"', startAt: `"${season}-"`, endAt: `"${season}-~"`}).catch(() => null) : null]);
+    out[lg] = {profiles: profiles || {}, picks: picks || {}};
+  }));
+  return out;
+}
+/** Loads everything a run needs. season: whose picks to load (from the weeks ESPN lists now). */
+async function loadState(q, season) {
+  const [access, emails, leagues, sent, kick, subs, settings, final, prefs] = await Promise.all([
+    ...['/access', '/emails'].map(p => q('GET', p).catch(() => null)), loadLeagues(q, season),
+    ...['/mail/sent', '/kickoffs', '/push', '/settings/notify', '/mail/final', '/prefs'].map(p => q('GET', p).catch(() => null))]);
   const d = {access: access || {}, emails: emails || {}, leagues: leagues || {}, sent: sent || {}, prefs: prefs || {}};
   const phones = Object.entries(subs || {}).filter(([, s]) => s && Object.keys(s).length)
     .map(([user, s]) => ({user, subs: s, leagues: leaguesOf(d, user)})).filter(p => p.leagues.length);
   return {d, kick: kick || {}, phones, s: readSettings(settings), final: final || {}};
 }
 
+const seasonOf = weeks => weeks.length ? weeks[0].key.split('-')[0] : null;
+
 /** One pass of the schedule. Each message goes to each person at most once (recorded under /mail/sent). */
-export async function runOnce({transport = mailer(), log = console.log} = {}) {
+export async function runOnce({transport, log = console.log} = {}) {
+  const tr = transport || mailer({pool: true});
+  try { return await runPass(tr, log); } finally { if (!transport) tr.close(); }
+}
+async function runPass(transport, log) {
   const q = database(await signInMailer());
   const weeks = await nearbyWeeks();
-  const {d, kick, phones, s, final} = await loadState(q);
+  const {d, kick, phones, s, final} = await loadState(q, seasonOf(weeks));
   const people = recipients(d), t = now();
   const opts = {fromName: s.fromName, note: s.note};
   let count = 0;
@@ -323,10 +368,10 @@ export async function runOnce({transport = mailer(), log = console.log} = {}) {
     }
     return cache.get(key);
   };
-  const tableCache = {};
+  const tableCache = {};                                          // promises, so emails sent in parallel share one
   const tablesFor = async (leagues, season) => {
     const out = {};
-    for (const {lg} of leagues) out[lg] = tableCache[lg] || (tableCache[lg] = await seasonTable(d, lg, season, weekGames));
+    for (const {lg} of leagues) out[lg] = await (tableCache[lg] || (tableCache[lg] = seasonTable(d, lg, season, weekGames)));
     return out;
   };
   const was = (key, kind, user) => !!(((d.sent[key] || {})[kind] || {})[user]);
@@ -345,58 +390,58 @@ export async function runOnce({transport = mailer(), log = console.log} = {}) {
       if (!seen) { seen = t; await q('PUT', `/mail/final/${w.key}`, t).catch(() => {}); }
       if (t - seen >= s.resultsDelayMin * 60000) {
         const next = weeks.find(x => x.i === w.i + 1);
-        if (s.resultsEmail) for (const r of people) {
-          if (was(w.key, 'done', r.user) || !wants(d, r.user, 'resultsEmail')) continue;
+        if (s.resultsEmail) await each(people, async r => {
+          if (was(w.key, 'done', r.user) || !wants(d, r.user, 'resultsEmail')) return;
           const msg = doneEmail(d, r, w, next, await tablesFor(r.leagues, w.key.split('-')[0]));
           try { await send(transport, r.email, msg.subject, msg.title, msg.lines, opts); await mark(w.key, 'done', r.user); count++; log(`sent results for ${w.label} to ${r.user}`); }
           catch (e) { log(`could not send results for ${w.label} to ${r.user}: ${e.message}`); }
-        }
-        if (s.resultsPush && canPush) for (const p of phones) {
-          if (was(w.key, 'pushdone', p.user) || !wants(d, p.user, 'resultsPush')) continue;
+        });
+        if (s.resultsPush && canPush) await each(phones, async p => {
+          if (was(w.key, 'pushdone', p.user) || !wants(d, p.user, 'resultsPush')) return;
           const {lg, name} = p.leagues[0], pk = picksOf(d, lg, w.key, name);
           let c = 0, l = 0;
           for (const g of w.games) { if (!pk[g.id]) continue; const win = winner(g); if (win === 'TIE') continue; if (pk[g.id] === win) c++; else l++; }
-          if (!c && !l) continue;
-          const n = await pushTo(q, keys, p.user, p.subs, {title: `${w.label} is final`, body: `You went ${c}-${l}. Open Pick'Em for the standings.`, url: appUrl()}, log);
+          if (!c && !l) return;
+          const n = await pushTo(q, keys, p.user, p.subs, {title: `${w.label} is final`, body: `You went ${c}-${l}. Open Pick'Em for the standings.`, url: appUrl(), picksLeft: 0}, log);
           if (n) { await mark(w.key, 'pushdone', p.user); count += n; }
-        }
+        });
       }
     }
 
     // ---- reminders before kickoff
     for (const slot of reminderSlots(w, s, t)) {
-      if (s.remindEmail) for (const r of people) {
+      if (s.remindEmail) await each(people, async r => {
         const kind = 'remind' + slot.suffix;
-        if (was(w.key, kind, r.user) || !wants(d, r.user, 'remindEmail')) continue;
+        if (was(w.key, kind, r.user) || !wants(d, r.user, 'remindEmail')) return;
         const msg = remindEmail(d, r, w, slot, t);
-        if (!msg) continue;
+        if (!msg) return;
         try { await send(transport, r.email, msg.subject, msg.title, msg.lines, opts); await mark(w.key, kind, r.user); count++; log(`sent ${kind} for ${w.label} to ${r.user}`); }
         catch (e) { log(`could not send ${kind} for ${w.label} to ${r.user}: ${e.message}`); }
-      }
-      if (s.remindPush && canPush) for (const p of phones) {
+      });
+      if (s.remindPush && canPush) await each(phones, async p => {
         const kind = 'pushremind' + slot.suffix;
-        if (was(w.key, kind, p.user) || !wants(d, p.user, 'remindPush')) continue;
+        if (was(w.key, kind, p.user) || !wants(d, p.user, 'remindPush')) return;
         const {per} = missingFor(d, p.leagues, w, slot, t), missing = Math.max(0, ...per.map(x => x.left));
-        if (!missing) continue;
+        if (!missing) return;
         const n = await pushTo(q, keys, p.user, p.subs, {title: slot.perDay ? `⏰ ${etWeekday(slot.first)}'s games start ${untilText(slot.first - t)}` : `⏰ ${w.label} picks lock soon`,
-          body: `You still have ${missing} game${missing === 1 ? '' : 's'} to pick. First kickoff ${et(slot.first)}.`, url: appUrl()}, log);
+          body: `You still have ${missing} game${missing === 1 ? '' : 's'} to pick. First kickoff ${et(slot.first)}.`, url: appUrl(), picksLeft: missing}, log);
         if (n) { await mark(w.key, kind, p.user); count += n; log(`notified ${p.user}: ${kind} ${w.label}`); }
-      }
+      });
     }
 
     // ---- the result of each game you picked
     if (s.gamePush && canPush) for (const g of w.games) {
       if (g.state !== 'post' || t - Date.parse(g.date) > 12 * 3600e3) continue;   // games that finished recently
       const win = winner(g), kind = 'g' + g.id;
-      for (const p of phones) {
-        if (was(w.key, kind, p.user) || !wants(d, p.user, 'gamePush')) continue;
+      await each(phones, async p => {
+        if (was(w.key, kind, p.user) || !wants(d, p.user, 'gamePush')) return;
         const pick = p.leagues.map(({lg, name}) => picksOf(d, lg, w.key, name)[g.id]).find(Boolean);
-        if (!pick) continue;
+        if (!pick) return;
         const right = pick === win, score = `${g.away.abbr} ${g.away.score} – ${g.home.score} ${g.home.abbr}`;
         const title = win === 'TIE' ? `${score}: a tie` : right ? `✅ Your pick ${pick} won` : `❌ Your pick ${pick} lost`;
         const n = await pushTo(q, keys, p.user, p.subs, {title, body: `Final: ${score}`, url: appUrl()}, log);
         if (n) { await mark(w.key, kind, p.user); count += n; log(`notified ${p.user}: result of ${score}`); }
-      }
+      });
     }
   }
   try { count += await runCfp({q, d, people, phones, keys: canPush ? keys : null, opts, transport, log, t, was, mark}); }
@@ -406,29 +451,33 @@ export async function runOnce({transport = mailer(), log = console.log} = {}) {
 
 /** Admin tab "Send a reminder now": everyone still missing picks for the next games gets an email and/or a
  *  notification right away (whichever channels are turned on). Not recorded, so scheduled reminders still go out. */
-export async function remindNow({transport = mailer(), log = console.log} = {}) {
+export async function remindNow({transport, log = console.log} = {}) {
+  const tr = transport || mailer({pool: true});
+  try { return await remindPass(tr, log); } finally { if (!transport) tr.close(); }
+}
+async function remindPass(transport, log) {
   const q = database(await signInMailer());
   const weeks = await nearbyWeeks(), t = now();
-  const {d, phones, s} = await loadState(q);
+  const {d, phones, s} = await loadState(q, seasonOf(weeks));
   const w = weeks.find(x => !x.pre && x.games.some(g => g.state === 'pre' && Date.parse(g.date) > t));
   if (!w) return {emails: 0, phones: 0, week: null};
   const open = w.games.filter(g => g.state === 'pre' && Date.parse(g.date) > t);
   const slot = {suffix: '-now', first: Math.min(...open.map(g => Date.parse(g.date))), games: open, perDay: false};
   let emails = 0, pushes = 0;
-  if (s.remindEmail) for (const r of recipients(d)) {
-    if (!wants(d, r.user, 'remindEmail')) continue;
+  if (s.remindEmail) await each(recipients(d), async r => {
+    if (!wants(d, r.user, 'remindEmail')) return;
     const msg = remindEmail(d, r, w, slot, t);
-    if (!msg) continue;
+    if (!msg) return;
     try { await send(transport, r.email, msg.subject, msg.title, msg.lines, {fromName: s.fromName, note: s.note}); emails++; }
     catch (e) { log(`could not send reminder to ${r.user}: ${e.message}`); }
-  }
+  });
   const keys = s.remindPush && phones.length ? await vapidKeys(q, {create: true}) : null;
-  if (keys) for (const p of phones) {
-    if (!wants(d, p.user, 'remindPush')) continue;
+  if (keys) await each(phones, async p => {
+    if (!wants(d, p.user, 'remindPush')) return;
     const missing = Math.max(0, ...missingFor(d, p.leagues, w, slot, t).per.map(x => x.left));
-    if (!missing) continue;
-    pushes += await pushTo(q, keys, p.user, p.subs, {title: `⏰ ${w.label} picks`, body: `You still have ${missing} game${missing === 1 ? '' : 's'} to pick. Next kickoff ${et(slot.first)}.`, url: appUrl()}, log);
-  }
+    if (!missing) return;
+    pushes += await pushTo(q, keys, p.user, p.subs, {title: `⏰ ${w.label} picks`, body: `You still have ${missing} game${missing === 1 ? '' : 's'} to pick. Next kickoff ${et(slot.first)}.`, url: appUrl(), picksLeft: missing}, log);
+  });
   return {emails, phones: pushes, week: w.label};
 }
 
@@ -481,10 +530,10 @@ async function runCfp({q, d, people, phones, keys, opts, transport, log, t, was,
   // ---- the bracket is set
   if (t < br.lock) {
     const top = [1, 2, 3, 4].map(n => br.seeds[n]).filter(Boolean).map(x => `${esc(x.name)}`).join(', ');
-    for (const who of people) await email('announce', who, 'The CFP bracket is set: make your picks', 'Pick your CFP bracket',
+    await each(people, who => email('announce', who, 'The CFP bracket is set: make your picks', 'Pick your CFP bracket',
       [`The College Football Playoff bracket is out. The top four seeds: <b>${top}</b>.`,
-       `Pick every game through the national championship on the <b>CFP</b> page of Pick'Em. Brackets lock at the first kickoff, <b>${esc(et(br.lock))}</b>.`, button]);
-    for (const ph of phones) await push('pushannounce', ph, {title: '🏈 The CFP bracket is set', body: `Pick your bracket before ${et(br.lock)}.`});
+       `Pick every game through the national championship on the <b>CFP</b> page of Pick'Em. Brackets lock at the first kickoff, <b>${esc(et(br.lock))}</b>.`, button]));
+    await each(phones, ph => push('pushannounce', ph, {title: '🏈 The CFP bracket is set', body: `Pick your bracket before ${et(br.lock)}.`}));
   }
 
   const brackets = (await q('GET', `/cfp/${season}/brackets`).catch(() => null)) || {};
@@ -493,9 +542,9 @@ async function runCfp({q, d, people, phones, keys, opts, transport, log, t, was,
   // ---- a day before the lock, to anyone who hasn't finished
   if (cs.remind && t >= br.lock - 24 * 3600e3 && t < br.lock) {
     const missing = who => who.leagues.some(({lg, name}) => !fullBracket(bracketOf(lg, name)));
-    for (const who of people) if (missing(who)) await email('remind', who, 'Your CFP bracket locks tomorrow', 'Finish your CFP bracket',
-      [`Your College Football Playoff bracket isn't finished. Picks lock at the first kickoff, <b>${esc(et(br.lock))}</b>.`, button]);
-    for (const ph of phones) if (missing(ph)) await push('pushremind', ph, {title: '⏰ Your CFP bracket locks soon', body: `Finish it before ${et(br.lock)}.`});
+    await each(people.filter(missing), who => email('remind', who, 'Your CFP bracket locks tomorrow', 'Finish your CFP bracket',
+      [`Your College Football Playoff bracket isn't finished. Picks lock at the first kickoff, <b>${esc(et(br.lock))}</b>.`, button]));
+    await each(phones.filter(missing), ph => push('pushremind', ph, {title: '⏰ Your CFP bracket locks soon', body: `Finish it before ${et(br.lock)}.`}));
   }
 
   // ---- after each round: your points and place
@@ -503,16 +552,16 @@ async function runCfp({q, d, people, phones, keys, opts, transport, log, t, was,
     if (!br.roundsDone[rd]) continue;
     const ends = br.games.filter(g => g.round === rd).map(g => Date.parse(g.date));
     if (!ends.length || t - Math.max(...ends) > 3 * 86400e3) continue;
-    for (const ph of phones) {
+    await each(phones, async ph => {
       const {lg, name} = ph.leagues.find(x => bracketOf(x.lg, x.name)) || {};
-      if (!lg) continue;
+      if (!lg) return;
       const board = leaderboard(br, brackets[lg], cs.scoring), me = board.find(x => x.name === name);
-      if (!me) continue;
+      if (!me) return;
       const place = `${ordinal(me.rank)} of ${board.length}`;
       await push('pushround' + rd, ph, rd === 3
         ? {title: me.rank === 1 ? '🏆 You won the CFP bracket!' : `🏈 CFP bracket final: ${place}`, body: `${me.pts} points. Winner: ${board.filter(x => x.rank === 1).map(x => x.name).join(', ')}.`}
         : {title: `🏈 CFP ${ROUND_NAMES[rd]} done`, body: `You have ${me.pts} points (${place}). ${me.max - me.pts} more still possible.`});
-    }
+    });
   }
   return count;
 }

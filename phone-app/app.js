@@ -4,7 +4,10 @@ import {ESPN_NFL, periodsFrom, periodOrder as order, weekOrder, isPreKey as isPr
 const $ = s => document.querySelector(s);
 const ESPN = ESPN_NFL + '/scoreboard';
 const DOMAIN = '@pickem.app';
-const ADMIN = 'dakota';                   // this login can manage the list and create logins (also set in database.rules.json)
+// The administrator manages players, logins and settings. Administrators carry a mark on their login (checked by
+// the database rules and the server); the first one is named by the server (PICKEM_ADMIN in Netlify, via
+// /api/config) so the Admin page shows before that login has been marked.
+let firstAdmin = LS('admin') || '';
 const PERIODS = [];
 /** Switches to another season's list of weeks, staying on the same week if it is in the new list. */
 function usePeriods(list) {
@@ -72,7 +75,8 @@ const pk = (p, gid) => p + '|' + wk() + '|' + gid;
 const save = () => { if (!league) return; setlsl(league, 'profiles', profiles); setlsl(league, 'picks', picks); setlsl(league, 'hidden', hidden); setlsl(league, 'profile', profile); };
 const active = () => screen === 'app' && !!auth && !!league;
 const syncOn = () => active() && !!cfg.url;
-const isAdmin = () => !!auth && auth.user === ADMIN;
+const claims = () => { try { return JSON.parse(atob(auth.id.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))) || {}; } catch (e) { return {}; } };
+const isAdmin = () => !!auth && (claims().admin === true || (!!firstAdmin && auth.user === firstAdmin));
 const mine = p => !!auth && typeof p === 'string' && p.toLowerCase() === auth.user;   // a name on the list belongs to the login with the same name
 const myProfile = () => profiles.find(mine) || null;
 
@@ -102,9 +106,10 @@ async function signIn(user, pass) {
   auth = {user, refresh: j.refreshToken, id: j.idToken, exp: Date.now() + (+j.expiresIn || 3600) * 1000};
   setLS('auth', auth);
 }
-async function idToken() {
+/** This login's ID token, refreshed when it's about to expire (or now, with force: e.g. to pick up the administrator mark). */
+async function idToken(force) {
   if (!auth) throw new AuthError('TOKEN_EXPIRED');
-  if (Date.now() > auth.exp - 120000) {
+  if (force || Date.now() > auth.exp - 120000) {
     const j = await authPost('https://securetoken.googleapis.com/v1/token?key=' + encodeURIComponent(cfg.key),
       {grant_type: 'refresh_token', refresh_token: auth.refresh}, true);
     auth = {user: auth.user, refresh: j.refresh_token || auth.refresh, id: j.id_token, exp: Date.now() + (+j.expires_in || 3600) * 1000};
@@ -271,6 +276,7 @@ async function ensureConfig() {
       const j = await r.json();
       if (j.databaseUrl && j.apiKey) { cfg = {url: String(j.databaseUrl).trim().replace(/\/+$/, ''), key: String(j.apiKey).trim()}; setLS('cfg', cfg); }
       if (j.vapidPublicKey) { vapidKey = j.vapidPublicKey; setLS('vapid', vapidKey); }
+      if (typeof j.admin === 'string') { firstAdmin = j.admin; setLS('admin', firstAdmin); }
     }
   } catch (e) { /* offline: use the saved copy */ }
   return !!(cfg.url && cfg.key);
@@ -794,7 +800,10 @@ async function checkRules(install) {
     m.textContent = j.upToDate ? (install ? 'Installed. Your database rules are up to date \u2714' : 'Up to date \u2714')
       : 'Out of date: some features (emails, activity, pick locking, notifications, pick privacy) need the latest rules. Tap Install.';
     b.classList.toggle('alt', j.upToDate);
-    if (install && j.upToDate) { loadEmails(); loadMailLog(); loadNotifySettings(); loadActivity(); }
+    if (install && j.upToDate) {
+      await idToken(true).catch(() => {});             // pick up the administrator mark the install gave this login
+      loadEmails(); loadMailLog(); loadNotifySettings(); loadActivity();
+    }
   } catch (e) { m.textContent = e.message; }
   b.disabled = false;
 }
@@ -2428,6 +2437,7 @@ setInterval(() => {                                   // live scores: every 20 s
   if (resetToken) { showScreen('resetpw'); ensureConfig(); return; }   // opened from a password reset email
   if (cfg.url && cfg.key) ensureConfig(); else await ensureConfig();  // with settings saved, refresh them in the background
   if (auth && auth.refresh && cfg.url && cfg.key) {
+    if (auth.user === firstAdmin && !claims().admin) await idToken(true).catch(() => {});   // marked since this login was saved?
     try { leagues = await fetchLeagues(); setLS('leagues', leagues); }
     catch (e) {
       if (e.fatal) { logout('Your session ended. Please log in again.'); return; }
