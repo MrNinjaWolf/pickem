@@ -1,0 +1,114 @@
+// The database security rules (database.rules.json), checked against Firebase's database emulator.
+// Run with: npm run test:rules (needs Java and, installed without saving: firebase-tools, @firebase/rules-unit-testing
+// and firebase; the GitHub workflow in .github/workflows/tests.yml does this).
+import {test, before, after} from 'node:test';
+import fs from 'node:fs';
+import {initializeTestEnvironment, assertSucceeds, assertFails} from '@firebase/rules-unit-testing';
+
+const [host, port] = (process.env.FIREBASE_DATABASE_EMULATOR_HOST || '127.0.0.1:9000').split(':');
+const past = Date.now() - 3600e3, future = Date.now() + 86400e3, W = '2026-2-12';
+let env, as;
+
+before(async () => {
+  env = await initializeTestEnvironment({projectId: 'demo-pickem',
+    database: {host, port: +port, rules: fs.readFileSync(new URL('../../database.rules.json', import.meta.url), 'utf8')}});
+  await env.withSecurityRulesDisabled(async ctx => {
+    await ctx.database().ref().set({
+      access: {alex: {leagues: {family: true}}, sam: {leagues: {family: true}}, dakota: {leagues: {family: true}}, eve: {leagues: {other: true}}},
+      leagues: {
+        family: {profiles: {Alex: true, Sam: true, Dakota: true}, archive: {2025: {at: 1, rows: [{p: 'Alex', c: 1, l: 0}]}},
+          picks: {[W]: {Alex: {1: 'KC'}, Sam: {1: 'BUF', 2: 'DAL'}}}},
+        other: {profiles: {Eve: true}}},
+      kickoffs: {[W]: {1: past, 2: future}},
+      emails: {alex: 'alex@example.com', sam: 'sam@example.com'},
+      settings: {cfp: {on: true}},
+      cfp: {2026: {lock: future, brackets: {family: {Sam: {p: {r1: '108'}, t: 1}}}}}});
+  });
+  const user = (uid, extra = {}) => env.authenticatedContext(uid, {email: uid + '@pickem.app', ...extra}).database();
+  as = {alex: user('alex'), sam: user('sam'), eve: user('eve'), mailer: user('mailer'),
+    admin: user('dakota', {admin: true}), dakotaUnmarked: env.authenticatedContext('dakota2', {email: 'dakota@pickem.app'}).database(),
+    anon: env.unauthenticatedContext().database()};
+});
+after(() => env && env.cleanup());
+
+const read = (db, path) => db.ref(path).get();
+const write = (db, path, v) => db.ref(path).set(v);
+
+test('players read their own database in parts, but not the whole of it or anyone else\'s', async () => {
+  for (const part of ['profiles', 'picks', 'archive', 'settings']) await assertSucceeds(read(as.alex, 'leagues/family/' + part));
+  await assertFails(read(as.alex, 'leagues/family'));
+  await assertFails(read(as.alex, 'leagues'));
+  await assertFails(read(as.eve, 'leagues/family/profiles'));
+  await assertFails(read(as.anon, 'leagues/family/profiles'));
+});
+
+test('a player picks for themselves until kickoff, and only with a game id and a team', async () => {
+  await assertSucceeds(write(as.alex, `leagues/family/picks/${W}/Alex/2`, 'DAL'));       // kicks off tomorrow
+  await assertSucceeds(write(as.alex, `leagues/family/picks/${W}/Alex/3`, 'NYJ'));       // no kickoff time saved yet
+  await assertFails(write(as.alex, `leagues/family/picks/${W}/Alex/1`, 'BUF'));          // already kicked off
+  await assertFails(write(as.alex, `leagues/family/picks/${W}/Sam/2`, 'NYG'));           // someone else's pick
+  await assertFails(write(as.alex, `leagues/family/picks/${W}/Alex/2`, 'TOOLONG'));
+  await assertFails(write(as.alex, `leagues/family/picks/${W}/Alex/x9`, 'KC'));
+  await assertFails(write(as.eve, `leagues/family/picks/${W}/Eve/2`, 'KC'));             // no access to this database
+});
+
+test('the administrator is the login with the mark, not a username', async () => {
+  await assertSucceeds(write(as.admin, 'leagues/family/profiles/Jordan', true));
+  await assertSucceeds(read(as.admin, 'emails'));
+  await assertSucceeds(read(as.admin, 'leagues/family'));
+  await assertSucceeds(as.admin.ref(`leagues/family/picks/${W}/Sam/2`).remove());           // may delete a player's pick
+  await assertFails(write(as.admin, `leagues/family/picks/${W}/Sam/2`, 'NYG'));            // but not make one for them
+  await assertFails(write(as.dakotaUnmarked, 'leagues/family/profiles/Kim', true));
+  await assertFails(read(as.dakotaUnmarked, 'emails'));
+  await assertFails(write(as.alex, 'leagues/family/profiles/Kim', true));
+});
+
+test('pick privacy: only the administrator changes it, and it stops players reading picks', async () => {
+  await assertFails(write(as.alex, 'leagues/family/settings', {hidePicks: true}));
+  await assertFails(write(as.admin, 'leagues/family/settings', {hidePicks: 'yes'}));
+  await assertFails(write(as.admin, 'leagues/family/settings', {hidePicks: true, other: 1}));
+  await assertSucceeds(write(as.admin, 'leagues/family/settings', {hidePicks: true}));
+  await assertFails(read(as.alex, 'leagues/family/picks'));
+  await assertSucceeds(read(as.admin, 'leagues/family/picks'));
+  await assertSucceeds(read(as.mailer, 'leagues'));                  // /api/picks reads as the mailer
+  await assertSucceeds(read(as.alex, 'leagues/family/profiles'));
+  await assertSucceeds(write(as.alex, `leagues/family/picks/${W}/Alex/2`, 'NYG'));   // picking still works
+  await assertSucceeds(write(as.admin, 'leagues/family/settings', {hidePicks: false}));
+  await assertSucceeds(read(as.alex, 'leagues/family/picks'));
+});
+
+test('emails: your own only; the administrator and the mailer read all', async () => {
+  await assertSucceeds(read(as.alex, 'emails/alex'));
+  await assertFails(read(as.alex, 'emails/sam'));
+  await assertFails(read(as.alex, 'emails'));
+  await assertSucceeds(write(as.alex, 'emails/alex', 'new@example.com'));
+  await assertFails(write(as.alex, 'emails/alex', 'not an email'));
+  await assertFails(write(as.alex, 'emails/sam', 'x@example.com'));
+  await assertSucceeds(read(as.mailer, 'emails'));
+});
+
+test('access tags, kickoff times and the activity log', async () => {
+  await assertSucceeds(read(as.alex, 'access/alex'));
+  await assertFails(read(as.alex, 'access/sam'));
+  await assertFails(write(as.alex, 'access/alex/leagues/other', true));
+  await assertSucceeds(write(as.admin, 'access/kim/leagues/family', true));
+  await assertSucceeds(write(as.mailer, `kickoffs/${W}/3`, future));
+  await assertFails(write(as.alex, `kickoffs/${W}/1`, future));
+  await assertSucceeds(as.admin.ref('log').push({t: 1, who: 'dakota', what: 'test'}));
+  await assertFails(as.alex.ref('log').push({t: 1, who: 'alex', what: 'test'}));
+});
+
+test('CFP brackets stay private until the lock, and only you edit yours', async () => {
+  await assertSucceeds(read(as.sam, 'cfp/2026/brackets/family/Sam'));
+  await assertFails(read(as.alex, 'cfp/2026/brackets/family/Sam'));
+  await assertFails(read(as.alex, 'cfp/2026/brackets/family'));
+  await assertSucceeds(write(as.alex, 'cfp/2026/brackets/family/Alex', {p: {r1: '109'}, t: 2}));
+  await assertFails(write(as.alex, 'cfp/2026/brackets/family/Sam', {p: {r1: '109'}, t: 2}));
+  await assertFails(write(as.alex, 'cfp/2026/lock', past));
+});
+
+test('your own notification choices, with known keys only', async () => {
+  await assertSucceeds(write(as.alex, 'prefs/alex', {resultsEmail: false, gamePush: true}));
+  await assertFails(write(as.alex, 'prefs/alex', {somethingElse: true}));
+  await assertFails(write(as.alex, 'prefs/sam', {resultsEmail: false}));
+});

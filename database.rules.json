@@ -3,10 +3,10 @@
     ".read": false,
     ".write": false,
     "access": {
-      ".read": "(auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'dakota@pickem.app') || (auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'mailer@pickem.app')",
+      ".read": "(auth != null && auth.token.admin === true) || (auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'mailer@pickem.app')",
       "$user": {
-        ".read": "(auth != null && auth.token.email != null && auth.token.email.toLowerCase().endsWith('@pickem.app') && auth.token.email.toLowerCase().replace('@pickem.app', '') === $user) || (auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'dakota@pickem.app')",
-        ".write": "auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'dakota@pickem.app'",
+        ".read": "(auth != null && auth.token.email != null && auth.token.email.toLowerCase().endsWith('@pickem.app') && auth.token.email.toLowerCase().replace('@pickem.app', '') === $user) || (auth != null && auth.token.admin === true)",
+        ".write": "auth != null && auth.token.admin === true",
         "leagues": {
           "$lg": {
             ".validate": "newData.val() === true"
@@ -20,11 +20,11 @@
     "leagues": {
       ".read": "auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'mailer@pickem.app'",
       "$league": {
-        ".read": "auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'dakota@pickem.app'",
+        ".read": "auth != null && auth.token.admin === true",
         "profiles": {
           ".read": "auth != null && auth.token.email != null && auth.token.email.toLowerCase().endsWith('@pickem.app') && root.child('access').child(auth.token.email.toLowerCase().replace('@pickem.app', '')).child('leagues').child($league).val() === true",
           "$name": {
-            ".write": "auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'dakota@pickem.app'",
+            ".write": "auth != null && auth.token.admin === true",
             ".validate": "newData.val() === true && $name.length <= 24"
           }
         },
@@ -33,7 +33,7 @@
           "$week": {
             "$profile": {
               "$game": {
-                ".write": "(auth != null && auth.token.email != null && auth.token.email.toLowerCase().endsWith('@pickem.app') && root.child('access').child(auth.token.email.toLowerCase().replace('@pickem.app', '')).child('leagues').child($league).val() === true && $profile.toLowerCase() === auth.token.email.toLowerCase().replace('@pickem.app', '') && root.child('leagues').child($league).child('profiles').child($profile).exists() && (!root.child('kickoffs').child($week).child($game).exists() || root.child('kickoffs').child($week).child($game).val() > now)) || ((auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'dakota@pickem.app') && !newData.exists())",
+                ".write": "(auth != null && auth.token.email != null && auth.token.email.toLowerCase().endsWith('@pickem.app') && root.child('access').child(auth.token.email.toLowerCase().replace('@pickem.app', '')).child('leagues').child($league).val() === true && $profile.toLowerCase() === auth.token.email.toLowerCase().replace('@pickem.app', '') && root.child('leagues').child($league).child('profiles').child($profile).exists() && (!root.child('kickoffs').child($week).child($game).exists() || root.child('kickoffs').child($week).child($game).val() > now)) || ((auth != null && auth.token.admin === true) && !newData.exists())",
                 ".validate": "newData.isString() && newData.val().length <= 4 && $game.matches(/^[0-9]+$/)"
               }
             }
@@ -41,7 +41,7 @@
         },
         "settings": {
           ".read": "auth != null && auth.token.email != null && auth.token.email.toLowerCase().endsWith('@pickem.app') && root.child('access').child(auth.token.email.toLowerCase().replace('@pickem.app', '')).child('leagues').child($league).val() === true",
-          ".write": "auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'dakota@pickem.app'",
+          ".write": "auth != null && auth.token.admin === true",
           ".validate": "newData.hasChildren()",
           "hidePicks": {
             ".validate": "newData.isBoolean()"
@@ -56,22 +56,22 @@
         "archive": {
           ".read": "auth != null && auth.token.email != null && auth.token.email.toLowerCase().endsWith('@pickem.app') && root.child('access').child(auth.token.email.toLowerCase().replace('@pickem.app', '')).child('leagues').child($league).val() === true",
           "$season": {
-            ".write": "auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'dakota@pickem.app'",
+            ".write": "auth != null && auth.token.admin === true",
             ".validate": "$season.matches(/^20[0-9][0-9]$/) && newData.hasChildren(['at', 'rows']) && newData.child('at').isNumber()"
           }
         }
       }
     },
     "emails": {
-      ".read": "(auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'dakota@pickem.app') || (auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'mailer@pickem.app')",
+      ".read": "(auth != null && auth.token.admin === true) || (auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'mailer@pickem.app')",
       "$user": {
         ".read": "auth != null && auth.token.email != null && auth.token.email.toLowerCase().endsWith('@pickem.app') && auth.token.email.toLowerCase().replace('@pickem.app', '') === $user",
-        ".write": "(auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'dakota@pickem.app') || (auth != null && auth.token.email != null && auth.token.email.toLowerCase().endsWith('@pickem.app') && auth.token.email.toLowerCase().replace('@pickem.app', '') === $user)",
+        ".write": "(auth != null && auth.token.admin === true) || (auth != null && auth.token.email != null && auth.token.email.toLowerCase().endsWith('@pickem.app') && auth.token.email.toLowerCase().replace('@pickem.app', '') === $user)",
         ".validate": "newData.isString() && newData.val().length <= 254 && newData.val().matches(/^[^@ ]+@[^@ ]+[.][^@ ]+$/) && $user.matches(/^[a-z0-9_-]+$/)"
       }
     },
     "mail": {
-      ".read": "(auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'dakota@pickem.app') || (auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'mailer@pickem.app')",
+      ".read": "(auth != null && auth.token.admin === true) || (auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'mailer@pickem.app')",
       "sent": {
         "$week": {
           "$kind": {
@@ -134,20 +134,20 @@
     },
     "settings": {
       "notify": {
-        ".read": "(auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'dakota@pickem.app') || (auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'mailer@pickem.app')",
-        ".write": "auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'dakota@pickem.app'",
+        ".read": "(auth != null && auth.token.admin === true) || (auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'mailer@pickem.app')",
+        ".write": "auth != null && auth.token.admin === true",
         ".validate": "newData.hasChildren() && (!newData.child('note').exists() || (newData.child('note').isString() && newData.child('note').val().length <= 400)) && (!newData.child('leads').exists() || newData.child('leads').isString())"
       },
       "cfp": {
         ".read": "auth != null && auth.token.email != null && auth.token.email.toLowerCase().endsWith('@pickem.app')",
-        ".write": "auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'dakota@pickem.app'",
+        ".write": "auth != null && auth.token.admin === true",
         ".validate": "newData.hasChildren() && (!newData.child('scoring').exists() || newData.child('scoring').val().matches(/^[A-E]$/))"
       }
     },
     "log": {
-      ".read": "(auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'dakota@pickem.app') || (auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'mailer@pickem.app')",
+      ".read": "(auth != null && auth.token.admin === true) || (auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'mailer@pickem.app')",
       "$id": {
-        ".write": "((auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'dakota@pickem.app') || (auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'mailer@pickem.app')) && !data.exists() || ((auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'mailer@pickem.app') && !newData.exists())",
+        ".write": "((auth != null && auth.token.admin === true) || (auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'mailer@pickem.app')) && !data.exists() || ((auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'mailer@pickem.app') && !newData.exists())",
         ".validate": "!newData.exists() || (newData.child('t').isNumber() && newData.child('who').isString() && newData.child('what').isString() && newData.child('what').val().length <= 300)"
       }
     },
@@ -159,12 +159,12 @@
           ".validate": "newData.isNumber()"
         },
         "brackets": {
-          ".read": "(auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'mailer@pickem.app') || (auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'dakota@pickem.app')",
+          ".read": "(auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'mailer@pickem.app') || (auth != null && auth.token.admin === true)",
           "$lg": {
             ".read": "auth != null && auth.token.email != null && auth.token.email.toLowerCase().endsWith('@pickem.app') && root.child('access').child(auth.token.email.toLowerCase().replace('@pickem.app', '')).child('leagues').child($lg).val() === true && root.child('cfp').child($season).child('lock').exists() && root.child('cfp').child($season).child('lock').val() <= now",
             "$profile": {
               ".read": "auth != null && auth.token.email != null && auth.token.email.toLowerCase().endsWith('@pickem.app') && $profile.toLowerCase() === auth.token.email.toLowerCase().replace('@pickem.app', '')",
-              ".write": "(auth != null && auth.token.email != null && auth.token.email.toLowerCase().endsWith('@pickem.app') && root.child('access').child(auth.token.email.toLowerCase().replace('@pickem.app', '')).child('leagues').child($lg).val() === true && $profile.toLowerCase() === auth.token.email.toLowerCase().replace('@pickem.app', '') && root.child('leagues').child($lg).child('profiles').child($profile).exists() && root.child('cfp').child($season).child('lock').exists() && root.child('cfp').child($season).child('lock').val() > now) || ((auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'dakota@pickem.app') && !newData.exists())",
+              ".write": "(auth != null && auth.token.email != null && auth.token.email.toLowerCase().endsWith('@pickem.app') && root.child('access').child(auth.token.email.toLowerCase().replace('@pickem.app', '')).child('leagues').child($lg).val() === true && $profile.toLowerCase() === auth.token.email.toLowerCase().replace('@pickem.app', '') && root.child('leagues').child($lg).child('profiles').child($profile).exists() && root.child('cfp').child($season).child('lock').exists() && root.child('cfp').child($season).child('lock').val() > now) || ((auth != null && auth.token.admin === true) && !newData.exists())",
               ".validate": "newData.hasChildren(['p', 't'])",
               "p": {
                 "$slot": {

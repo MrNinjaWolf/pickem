@@ -1,6 +1,6 @@
 // Keeps a copy of the app on the phone so it opens without internet.
 // It always tries the network first, so a new version shows up as soon as it's deployed.
-const CACHE = 'pickem-v2';
+const CACHE = 'pickem-v3';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
@@ -16,7 +16,10 @@ self.addEventListener('fetch', e => {
 self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (err) { d = {body: e.data ? e.data.text() : ''}; }
-  e.waitUntil(self.registration.showNotification(d.title || "Pick'Em", {body: d.body || '', icon: 'icon-512.png', badge: 'icon-180.png', data: {url: d.url || './'}}));
+  // Reminders carry how many picks you have left, for the number on the Home Screen icon (0 clears it)
+  const badge = typeof d.picksLeft === 'number' && self.navigator && self.navigator.setAppBadge
+    ? (d.picksLeft ? self.navigator.setAppBadge(d.picksLeft) : self.navigator.clearAppBadge()).catch(() => {}) : null;
+  e.waitUntil(Promise.all([badge, self.registration.showNotification(d.title || "Pick'Em", {body: d.body || '', icon: 'icon-512.png', badge: 'icon-180.png', data: {url: d.url || './'}})]));
 });
 // Tapped: bring Pick'Em forward if it's already open and tell it what to show (e.g. the CFP page), or open it.
 self.addEventListener('notificationclick', e => {
