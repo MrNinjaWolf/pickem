@@ -15,6 +15,7 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
+<div id="splash" class="splash" aria-hidden="true"><span class="sball">&#127944;</span><span class="sname">Pick<b>'Em</b></span></div>
 <header class="top">
   <div class="toprow">
     <div class="brand"><span class="ball">&#127944;</span><span id="brandtxt">Pick<b>'Em</b></span>
@@ -106,7 +107,7 @@
 </section>
 
 <div id="app" class="hide">
-  <div id="ptr" class="ptr" aria-hidden="true"><span id="ptrtxt">Pull down to refresh</span></div>
+  <div id="ptr" class="ptr" aria-hidden="true"><span class="pball">&#127944;</span><span id="ptrtxt">Pull down to refresh</span></div>
   <div id="netbar" class="netbar hide" role="status"></div>
   <main>
     <div id="wkbanner" class="wkbanner hide"></div>
@@ -247,6 +248,15 @@
           <div class="row"><button type="button" class="btn" id="rksave">Save</button></div>
           <div class="err" id="rkmsg"></div>
         </div>
+        <div class="wzbox ns" id="fxbox">
+          <h3 style="margin:0">Celebrations</h3>
+          <p class="muted" style="margin:4px 0 0">Confetti and a short message for players in <b id="fxlg"></b>. Phones set to reduce motion get the message without confetti.</p>
+          <label class="sw"><input type="checkbox" data-fx="allset"><span>A player finishes the week's picks</span></label>
+          <label class="sw"><input type="checkbox" data-fx="won"><span>A player wins the week</span></label>
+          <label class="sw"><input type="checkbox" data-fx="perfect"><span>A player gets every game right in a week</span></label>
+          <label class="sw"><input type="checkbox" data-fx="champ"><span>A player picks their CFP national champion</span></label>
+          <div class="err" id="fxmsg"></div>
+        </div>
         <div class="wzbox">
           <h3 style="margin:0">Player emails</h3>
           <p style="margin:4px 0 0;color:var(--muted);font-size:13px">Where each player's results and reminders go. Players can also change their own on their Profile page.</p>
@@ -325,10 +335,12 @@
   </main>
 </div>
 
+<div id="cele" class="hide"></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="sheet" class="sheet hide" role="dialog" aria-modal="true" aria-labelledby="sheettitle">
   <div class="sheetbg" data-close></div>
   <div class="sheetbox">
+    <div class="grab" aria-hidden="true"></div>
     <div class="sheethead"><h3 id="sheettitle"></h3><button type="button" class="iconbtn sheetx" data-close aria-label="Close">&times;</button></div>
     <div id="sheetbody"></div>
   </div>

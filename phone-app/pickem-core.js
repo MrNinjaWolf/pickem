@@ -40,6 +40,27 @@ export function weekLabel(key) {
   return 'T' + type + 'W' + week;
 }
 
+// ---------------------------------------------------------------- team logos and colors on the app's dark screens
+/** ESPN's version of a team logo made for dark backgrounds, resized by ESPN's image service (a fraction of the
+ *  download: the Raiders' logo goes from about 490 KB to 12 KB). Anything that isn't an ESPN team logo is kept. */
+export function teamLogo(url, size = 160) {
+  const m = /^https:\/\/a\.espncdn\.com\/i\/teamlogos\/([a-z]+)\/500(?:-dark)?\/((?:scoreboard\/)?[\w-]+\.png)$/i.exec(url || '');
+  return m ? `https://a.espncdn.com/combiner/i?img=/i/teamlogos/${m[1]}/500-dark/${m[2]}&w=${size}&h=${size}` : (url || '');
+}
+const bright = hex => { const n = parseInt(hex.slice(1), 16); return 0.299 * (n >> 16) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255); };
+const hexOf = v => /^#?[0-9a-f]{6}$/i.test(v || '') ? '#' + String(v).replace('#', '').toLowerCase() : null;
+/** A team's color that shows up on the dark screens: a near-black color gives way to the team's other color
+ *  (Pittsburgh's gold, Houston's red), and a dark navy is lightened a little. Hex in, '#rrggbb' out. */
+export function teamColor(color, alt, fallback = '#555555') {
+  const c = hexOf(color), a = hexOf(alt), ok = x => x && bright(x) >= 45 && bright(x) <= 235;
+  if (!c) return ok(a) ? a : fallback;
+  const b = bright(c);
+  if (b >= 40) return c;
+  if (b < 26 && ok(a)) return a;
+  const n = parseInt(c.slice(1), 16), mix = v => Math.round(v * .7 + 255 * .3);
+  return '#' + [n >> 16, n >> 8 & 255, n & 255].map(v => mix(v).toString(16).padStart(2, '0')).join('');
+}
+
 // ---------------------------------------------------------------- games
 /** One game from an ESPN scoreboard event. state: pre, in or post (a postponed game counts as pre). */
 export function parseGame(ev) {
@@ -48,8 +69,8 @@ export function parseGame(ev) {
   for (const c of comp.competitors) {
     const t = c.team || {}, side = c.homeAway === 'home' ? 'home' : 'away';
     const rec = type => ((c.records || []).find(r => r.type === type) || {}).summary || '';
-    g[side] = {id: String(t.id || ''), abbr: t.abbreviation || '', name: t.displayName || '', logo: t.logo || '',
-               color: '#' + (t.color || '555555'), score: parseInt(c.score, 10) || 0,
+    g[side] = {id: String(t.id || ''), abbr: t.abbreviation || '', name: t.displayName || '', logo: teamLogo(t.logo),
+               color: teamColor(t.color, t.alternateColor), score: parseInt(c.score, 10) || 0,
                rec: rec('total'), home: rec('home'), road: rec('road')};
   }
   g.tv = comp.broadcast || (((comp.broadcasts || [])[0] || {}).names || [])[0] || '';

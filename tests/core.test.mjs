@@ -2,7 +2,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {periodsFrom, periodOrder, weekOrder, weekLabel, parseGame, winner, computeStandings, ranks, fmtPct, fmtDiff, fmtScore, rankBy, readRanking,
-  revealPicks} from '../phone-app/pickem-core.js';
+  revealPicks, teamLogo, teamColor} from '../phone-app/pickem-core.js';
 import {nflEvent} from './helpers.mjs';
 
 test('the weeks come from ESPN\'s calendar, without the Pro Bowl', () => {
@@ -41,8 +41,26 @@ test('reading ESPN games: winners, ties, and postponed games', () => {
   const postponed = parseGame(nflEvent('4', 'KC', 0, 'BUF', 0, 'post', undefined, false));
   assert.equal(postponed.state, 'pre');
   const g = parseGame(nflEvent('5', 'KC', 1, 'BUF', 2));
-  assert.equal(g.away.color, '#112233');
+  assert.equal(g.away.color, teamColor('112233'), 'a dark team color is made readable');
   assert.equal(g.home.rec, '5-5');
+});
+
+test('team logos come in their dark-background versions, resized by ESPN', () => {
+  assert.equal(teamLogo('https://a.espncdn.com/i/teamlogos/nfl/500/scoreboard/cin.png'),
+    'https://a.espncdn.com/combiner/i?img=/i/teamlogos/nfl/500-dark/scoreboard/cin.png&w=160&h=160');
+  assert.equal(teamLogo('https://a.espncdn.com/i/teamlogos/ncaa/500/154.png', 64),
+    'https://a.espncdn.com/combiner/i?img=/i/teamlogos/ncaa/500-dark/154.png&w=64&h=64');
+  assert.equal(teamLogo('https://example.com/x.png'), 'https://example.com/x.png');
+  assert.equal(teamLogo(''), '');
+});
+
+test('team colors that show up on dark screens', () => {
+  assert.equal(teamColor('fb4f14', '000000'), '#fb4f14', 'a bright color is kept');
+  assert.equal(teamColor('000000', 'ffb612'), '#ffb612', 'near-black gives way to the other color');
+  assert.equal(teamColor('03202f', 'c41230'), '#c41230');
+  assert.equal(teamColor('002a5c', 'b0b7bc'), '#4d6a8d', 'a dark navy is lightened, keeping its hue');
+  assert.equal(teamColor('000000', 'ffffff'), '#4d4d4d', 'white is no good as a color either: black is lightened');
+  assert.equal(teamColor(undefined, undefined), '#555555');
 });
 
 /** Standings over one finished week: KC beat BUF 24-20, DAL beat NYG 30-10, SF and SEA tied, NYJ beat MIA 13-3. */

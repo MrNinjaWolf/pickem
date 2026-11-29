@@ -98,6 +98,16 @@ test('how standings rank players: only the administrator changes it, with known 
   await assertSucceeds(read(as.alex, set));
 });
 
+test('celebrations: the administrator switches each one on or off', async () => {
+  const set = 'leagues/family/settings';
+  await assertSucceeds(write(as.admin, set + '/fx', {allset: true, won: false, perfect: true, champ: false}));
+  await assertSucceeds(write(as.admin, set + '/fx/won', true));
+  await assertFails(write(as.admin, set + '/fx', {allset: 'yes'}));
+  await assertFails(write(as.admin, set + '/fx', {confetti: true}));
+  await assertFails(write(as.alex, set + '/fx/won', false));
+  await assertSucceeds(read(as.alex, set + '/fx'));
+});
+
 test('emails: your own only; the administrator and the mailer read all', async () => {
   await assertSucceeds(read(as.alex, 'emails/alex'));
   await assertFails(read(as.alex, 'emails/sam'));

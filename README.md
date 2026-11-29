@@ -74,6 +74,28 @@ sees (useful if a future model needs the numbers adjusted in `duoScreen()` in `p
 - The header scrolls away to just the tabs. A player without an email can tap **Skip for now** (they're asked
   again after 30 days, and can add one on their Profile page). The login screen has a **Show** button for the
   password, and on Profile the password is asked for only when you change your email.
+- **Motion** (`phone-app/fx.js` has the helpers; the rest is CSS in `app.css`):
+  - Picking in One at a time: the chosen team springs up with a check and the other fades, then the next game
+    slides in and the progress bar grows. The picks-left badge bounces as it counts down and turns into a ✓.
+    In All games and Matchup & stats a short message shows the team's logo.
+  - When a game goes final while you're watching, a right pick pulses green and a wrong one shakes (Picks and
+    the Scorecard).
+  - **Live:** the LIVE dot pulses, a football marks who has the ball (sliding over when it changes), and a game in
+    the red zone glows. With nothing on, a countdown ticks to the next kickoff, with what's coming up and the
+    latest results.
+  - **Standings:** numbers count up and the race lines draw in when you arrive, rows slide when the order
+    changes, the weekly bars grow and the trophies pop in.
+  - **CFP bracket:** lines join each game to the next round, with your winners' path in gold; a pick slides
+    the team into its next spot; round chips fill as you go and get a ✓.
+  - **Celebrations** (each one switched on or off in Admin): confetti when you finish the week's picks, a card
+    with confetti for winning the week or a perfect week (once, within a week of it ending), and a trophy card for
+    your CFP national champion pick.
+  - Loading shows shimmering placeholders; sheets can be dragged down to close; the football turns as you pull
+    to refresh; tables that scroll sideways fade at the edge; a short opening screen shows while the app starts.
+  - Phones set to **Reduce Motion** get fades instead of movement, and no confetti.
+- **Logos and colors:** team logos are ESPN's versions made for dark backgrounds, resized by ESPN's image
+  service (much smaller downloads); if a team has none, the regular logo is used. Near-black team colors (Pittsburgh,
+  Houston, Las Vegas) give way to the team's other color, and dark navies are lightened, so they show up.
 
 ## Database rules
 
@@ -209,6 +231,9 @@ The bracket logic is in `phone-app/cfp-core.js`, shared by the app and the email
   before it turns on.
 - **Standings:** how this league ranks players for the season, and the week each player joined (see
   Things to know).
+- **Celebrations** (each league): which moments get confetti: a player finishing the week's picks, winning the
+  week, a perfect week, and picking a CFP national champion. All are on until switched off; each switch saves
+  right away. Needs the latest database rules.
 - **Season archive:** save a season's final standings for good (they show under **Past seasons** on
   Standings for everyone, with how that season was ranked), or download any season's standings as a CSV
   spreadsheet.

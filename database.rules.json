@@ -64,6 +64,23 @@
               ".validate": false
             }
           },
+          "fx": {
+            "allset": {
+              ".validate": "newData.isBoolean()"
+            },
+            "won": {
+              ".validate": "newData.isBoolean()"
+            },
+            "perfect": {
+              ".validate": "newData.isBoolean()"
+            },
+            "champ": {
+              ".validate": "newData.isBoolean()"
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
           "start": {
             "$name": {
               ".validate": "newData.isString() && newData.val().matches(/^20[0-9][0-9]-[23]-[0-9][0-9]?$/) && $name.length <= 24"
