@@ -528,6 +528,78 @@ body.noscroll{overflow:hidden}
 .racetip b{min-width:22px;text-align:right;font-variant-numeric:tabular-nums}
 .racetip span{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
+/* ---------- explaining the game, banners, pull to refresh */
+.hr{display:flex;align-items:center;gap:8px}
+.helpbtn{width:36px;height:36px;border-radius:50%;border:1px solid var(--line);background:var(--surface);color:var(--text);font-weight:800;font-size:17px;display:grid;place-items:center;padding:0}
+.helpbtn:active{background:var(--surface2)}
+.howto{margin:12px 12px 0;padding:14px 16px;border-radius:var(--radius);border:1px solid rgba(255,197,61,.35);background:linear-gradient(160deg,rgba(255,197,61,.10),var(--surface) 70%)}
+.howto h3{margin:0 0 6px;font-size:16px}
+.howto ul{margin:0;padding-left:20px;color:var(--text);font-size:14px;line-height:1.45}
+.howto li+li{margin-top:4px}
+.howto p{margin:0 0 6px;font-size:14px;line-height:1.45;color:var(--text)}
+.howto p.muted{color:var(--muted)}
+.howto .row{margin-top:12px}
+.howto .btn{padding:10px 12px;font-size:14px}
+#cfpbox .howto{margin:8px 0 12px}
+.allset{margin:12px 12px 0;padding:12px 14px;border-radius:var(--radius);border:1px solid rgba(52,211,153,.4);background:rgba(52,211,153,.08)}
+.allset b{display:block;color:var(--green);font-size:15px}
+.allset span{display:block;margin-top:3px;font-size:13px;color:var(--muted)}
+.wkbanner{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:12px 12px 0;padding:10px 12px;border-radius:14px;background:var(--surface);border:1px solid var(--line);font-size:13px;color:var(--muted)}
+.wkbanner b{color:var(--text)}
+.wkbanner .btn{flex:none;padding:8px 10px;font-size:13px}
+.netbar{display:flex;align-items:center;justify-content:space-between;gap:10px;max-width:760px;margin:10px auto 0;padding:10px 14px;border-radius:14px;background:rgba(248,113,113,.12);border:1px solid rgba(248,113,113,.35);color:var(--text);font-size:13px}
+.netbar .linkbtn{flex:none;color:var(--gold)}
+.netbar.busy{opacity:.6}
+#app > .netbar{margin-left:12px;margin-right:12px}
+@media (min-width:784px){#app > .netbar{margin-left:auto;margin-right:auto}}
+.ptr{display:flex;align-items:flex-end;justify-content:center;height:0;overflow:hidden;color:var(--muted);font-size:12px;font-weight:700;transition:height .2s var(--ease)}
+.ptr.on{height:calc(var(--pull,0px) * .45);transition:none}
+.ptr.ready{color:var(--gold)}
+.ptr.busy{height:34px}
+.ptr span{padding-bottom:6px}
+.viewsw{margin:12px 12px 0;padding:0}
+.viewsw button{padding:9px 6px}
+.wzhint{margin:0 2px 10px;text-align:center;font-size:14px;font-weight:700;color:var(--text)}
+details.more{margin-top:12px;border-radius:var(--radius);border:1px solid var(--line);background:var(--surface)}
+details.more > summary{list-style:none;cursor:pointer;padding:12px 14px;font-weight:800;font-size:14px}
+details.more > summary::-webkit-details-marker{display:none}
+details.more > summary::after{content:" \25BE";color:var(--muted)}
+details.more[open] > summary::after{content:" \25B4"}
+details.more > summary small{display:block;font-weight:600;font-size:12px;color:var(--muted);margin-top:2px}
+details.more > .wzbox{margin:0 10px 10px}
+.card .matchup{grid-column:1/-1;border:0;border-top:1px solid var(--line);background:none;color:var(--gold);font-weight:700;font-size:13px;padding:9px 0 3px;margin-top:2px}
+.grp{margin:10px 4px 0;font-size:11px;color:var(--muted);letter-spacing:.08em;text-transform:uppercase;font-weight:800}
+.clearrow{text-align:center;padding:14px 0 4px}
+.linkbtn.danger{color:var(--bad);font-size:13px}
+.skipnote{margin:0 0 12px}
+#sheet section p{margin:0 0 10px;font-size:14px;line-height:1.5;color:var(--text)}
+#sheet section p b{color:var(--gold)}
+#sheet .wzteams{margin-bottom:12px}
+/* login and profile */
+.pwwrap{position:relative}
+.pwwrap input{padding-right:70px}
+.pwshow{position:absolute;right:6px;top:50%;transform:translateY(-50%);border:0;background:var(--surface2);color:var(--text);border-radius:8px;padding:6px 10px;font-weight:700;font-size:13px}
+#pfemailpwrow label{display:block;margin:12px 0 6px;font-size:13px;color:var(--muted);font-weight:600}
+#addbox textarea{width:100%;margin-top:12px;font:inherit;font-size:13px;line-height:1.4;border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.06);color:var(--text);padding:10px 12px;resize:vertical}
+#addbox .btn.full{width:100%;margin-top:12px}
+#addbox .addrow .btn{flex:none}
+/* ---------- CFP bracket: progress by round, the round bar, the tiebreaker step */
+.rounds{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 2px}
+.rchip{border:1px solid var(--line);background:var(--surface);color:var(--muted);border-radius:999px;padding:3px 8px;font-size:11.5px;font-weight:700;font-family:inherit}
+.rchip b{color:var(--text);margin-left:3px}
+.rchip.done{border-color:rgba(52,211,153,.5);color:var(--green)}
+.rchip.done b{color:var(--green)}
+.roundbar{display:flex;gap:5px;margin:10px 0 0}
+.roundbar button{flex:1 1 0;min-width:0;border:1px solid var(--line);background:var(--surface);color:var(--muted);border-radius:12px;padding:6px 2px;font-size:11.5px;font-weight:800;line-height:1.25}
+.roundbar button b{display:block;font-size:11px;color:var(--text)}
+.roundbar button.on{background:rgba(255,197,61,.16);border-color:rgba(255,197,61,.5);color:var(--gold)}
+.swipehint{font-size:12px;margin:6px 2px 0}
+.trw.sel .mk{color:var(--gold);font-size:13px;font-weight:800}
+.trw.sel.right .mk{color:var(--green)}.trw.sel.wrong .mk,.trw.sel.dead .mk{color:var(--bad)}
+.tbq{font-size:14px;line-height:1.45;margin:12px 0 4px}
+.tbrow .btn{flex:none;padding:10px 14px}
+.donebox h4{color:var(--green)!important}
+
 /* ---------- motion */
 @keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
 @keyframes fade{from{opacity:0}to{opacity:1}}

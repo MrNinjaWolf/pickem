@@ -96,8 +96,17 @@ function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
   clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2600);
 }
-const setStatus = (s, from) => { if (mode === 'cfp' && from !== 'cfp') return; $('#status').textContent = s; };
-const timeStr = () => new Date().toLocaleTimeString([], {hour: 'numeric', minute: '2-digit', second: '2-digit'});
+// Connection problems show as a banner (everything else updates by itself, so there's no status line).
+const net = {games: false, sync: false, cfp: false};
+function showNet() {
+  const bar = $('#netbar'), waiting = league ? outbox(league).length : 0;
+  const msg = net.sync ? (waiting ? `You're offline. ${waiting} change${waiting === 1 ? '' : 's'} will be saved when you're back online.`
+      : "Can't reach your league right now. Showing what's saved on this phone.")
+    : mode === 'cfp' && net.cfp ? "Can't reach ESPN right now, so this may be out of date."
+    : mode === 'nfl' && net.games ? "Can't reach ESPN right now, so scores may be out of date." : '';
+  bar.classList.toggle('hide', !msg);
+  if (msg) bar.innerHTML = `<span>${esc(msg)}</span><button type="button" class="linkbtn" data-retry>Try again</button>`;
+}
 
 // ---------------------------------------------------------------- login (Firebase Authentication over HTTPS)
 class AuthError extends Error {
@@ -137,10 +146,10 @@ function friendly(e) {
   if (/EMAIL_EXISTS/.test(m)) return 'That username already exists.';
   if (/WEAK_PASSWORD/.test(m)) return 'The password needs at least 6 characters.';
   if (/ADMIN_ONLY_OPERATION/.test(m)) return 'Creating logins needs the FIREBASE_SERVICE_ACCOUNT setting in Netlify (Firebase sign-up is switched off).';
-  if (/^HTTP 40[13]$/.test(m)) return 'The database refused the change. Check that the latest rules are published.';
+  if (/^HTTP 40[13]$/.test(m)) return "That change wasn't accepted. If it keeps happening, ask your league's administrator to install the latest database rules.";
   if (/OPERATION_NOT_ALLOWED/.test(m)) return 'Email/password sign-in is not turned on in Firebase.';
   if (/API key|API_KEY/i.test(m)) return 'The Firebase Web API key is not valid.';
-  if (e instanceof TypeError || /Failed to fetch|NetworkError|Load failed/i.test(m)) return 'Could not reach the server. Check your connection and the database URL.';
+  if (e instanceof TypeError || /Failed to fetch|NetworkError|Load failed/i.test(m)) return "Couldn't connect. Check your internet connection and try again.";
   return m;
 }
 
@@ -180,12 +189,7 @@ function showNoAccess() {
 let queue = Promise.resolve();
 const enqueue = fn => { const p = queue.then(fn); queue = p.catch(() => {}); return p; };
 
-function chip() {                                   // the dot on your name: green synced, red offline
-  const b = $('#syncbtn');
-  b.className = 'sync ' + (chip.bad ? 'off' : 'on');
-  b.firstElementChild.textContent = chip.bad ? 'Sync offline' : 'Synced';
-  b.parentElement.title = chip.bad ? 'Sync offline' : 'Synced';
-}
+function chip() { net.sync = !!chip.bad; showNet(); }   // trouble reaching the league's database: the banner says so
 function syncProblem(e) {
   if (e && e.fatal) { logout('Your login expired or the account was disabled. Please log in again.'); return; }
   if (e && (e.status === 401 || e.status === 403)) { recheckAccess(); return; }
@@ -221,7 +225,7 @@ async function sendOutbox(lg) {
     try { await dbCall(op.method, cfg.url + '/leagues/' + encodeURIComponent(lg) + op.path, op.body); }
     catch (e) {
       if (e.status !== 400 && e.status !== 401 && e.status !== 403) throw e;
-      toast('The database refused a change, so it was undone');
+      toast("A change couldn't be saved, so it was undone");
       setTimeout(pull, 0);                          // reload the real data once this finishes
     }
     setOutbox(lg, outbox(lg).slice(1));
@@ -368,7 +372,7 @@ function clearLocalData() {
   leagues = []; league = ''; setLS('leagues', null); setLS('league', null);
 }
 async function manualLogout() {
-  if (league && outbox(league).length && !confirm('Some changes have not reached the database yet. Log out anyway and lose them?')) return;
+  if (league && outbox(league).length && !confirm("Some of your picks haven't been saved yet (you're offline). Log out anyway and lose them?")) return;
   try {                                              // so the next person on this phone doesn't get your notifications
     const sub = await currentSub();
     if (sub && auth) {
@@ -439,6 +443,7 @@ async function enterLeague(id) {
   loadCfpSettings();
   if (!loadedOnce) { loadedOnce = true; loadLive(); await loadGames(true); } else await loadGames(false);
   await pull();
+  if (pushOn === null) currentSub().then(sub => { pushOn = !!sub; if (screen === 'app') renderAllSet(); }).catch(() => {});
 }
 
 // ---------------------------------------------------------------- games
@@ -498,7 +503,7 @@ async function loadGames(initial) {
     setLS('games.' + wk(), games);
     $('#wkdates').textContent = weekDates();
     lastFetch = Date.now();
-    setStatus('Updated ' + timeStr() + (anyLive() ? ' \u2022 live games' : ''));
+    net.games = false; showNet();
     const same = wk() === lastKey, before = wasComplete;
     render();
     const done = isComplete();
@@ -507,7 +512,7 @@ async function loadGames(initial) {
     if (same && done && !before && mode === 'nfl' && !$('#picks').classList.contains('hide')) showTab('score');
     wasComplete = done; lastKey = wk();
   } catch (e) {
-    setStatus('Offline \u2013 showing saved data');
+    net.games = true; showNet();
     const saved = LS('games.' + wk());
     if (saved && (saved.length || !games.length)) { games = saved; render(); }
   }
@@ -559,6 +564,7 @@ async function loadSummary(g) {
     if (!r.ok) throw new Error('HTTP ' + r.status);
     setLS('sum.' + g.id, {t: Date.now(), d: readSummary(await r.json())}); sumFail.delete(g.id);
     if (games.some(x => x.id === g.id)) renderPicks();
+    if (sheetGame === g.id && !$('#sheet').classList.contains('hide')) $('#sheetbody').innerHTML = matchupHtml(g);
   } catch (e) { sumFail.set(g.id, Date.now()); }               // offline: show what is saved
   sumBusy.delete(g.id);
   if (sumFail.has(g.id) && games.some(x => x.id === g.id)) renderPicks();
@@ -586,23 +592,12 @@ function pick(gid, abbr) {
   if (!g || !profile) return;
   if (!mine(profile)) { toast(myProfile() ? 'You can only make picks for yourself' : 'Ask the administrator to add your name to the list'); return; }
   if (g.state !== 'pre' || Date.parse(g.date) <= Date.now()) { toast('Picks lock at kickoff'); return; }
-  const k = pk(profile, gid), cleared = picks[k] === abbr;
-  if (cleared) delete picks[k]; else picks[k] = abbr;
+  const k = pk(profile, gid);
+  if (picks[k] === abbr) { toast(`${abbr} is your pick. Tap the other team to change it.`); return; }
+  picks[k] = abbr;
   save();
-  const path = `/picks/${wk()}/${encodeURIComponent(profile)}/${gid}`;
-  if (cleared) syncSend('DELETE', path); else syncSend('PUT', path, abbr);
+  syncSend('PUT', `/picks/${wk()}/${encodeURIComponent(profile)}/${gid}`, abbr);
   render();
-}
-function addProfile(raw) {
-  if (!isAdmin()) return false;
-  const n = clean(raw || '');
-  if (!n) return false;
-  if (profiles.some(p => p.toLowerCase() === n.toLowerCase())) { toast('That name is already on the list'); return false; }
-  profiles.push(n); profiles.sort(cmp); profile = myProfile();
-  syncSend('PUT', '/profiles/' + encodeURIComponent(n), true);
-  save(); updateHeader(); render(); toast(`Added ${n}`);
-  adminLog(`Added "${n}" to ${league}`);
-  return true;
 }
 function deleteProfile(name) {
   if (!isAdmin() || !name || !profiles.includes(name)) return;
@@ -655,10 +650,30 @@ async function createLogin() {
       syncSend('PUT', '/profiles/' + encodeURIComponent(n), true);
       updateHeader(); render();
     }
-    $('#nuuser').value = ''; $('#nupass').value = '';
-    msg(existed ? `"${u}" can now see "${lg}".` : `Created "${u}". They can log in now.`);
+    $('#nuuser').value = ''; $('#nupass').value = newPassword();
+    msg(existed ? `"${u}" already had a login, and is now in ${lg}.` : `Added ${u}. Send them their login details:`);
+    $('#numsg').value = loginMessage(u, existed ? '' : p, lg);
+    $('#nudone').classList.remove('hide');
   } catch (e) { msg(friendly(e)); }
   finally { $('#nubtn').disabled = false; }
+}
+/** An easy-to-type starting password, e.g. huddle-maple-42 (players can change it on their Profile). */
+function newPassword() {
+  const words = ['eagle', 'tiger', 'river', 'maple', 'comet', 'blitz', 'field', 'huddle', 'punt', 'kickoff', 'score', 'rookie', 'pylon', 'endzone', 'sunday', 'bowl'];
+  const r = new Uint32Array(3); crypto.getRandomValues(r);
+  return `${words[r[0] % words.length]}-${words[r[1] % words.length]}-${10 + r[2] % 90}`;
+}
+/** The message the administrator sends a new player. */
+function loginMessage(u, p, lg) {
+  const url = location.origin + '/';
+  return `You're in the "${lg}" NFL Pick'Em league!\n\nOpen ${url} and log in:\nUsername: ${u}\n` +
+    (p ? `Password: ${p}\n(You can change it on your Profile: tap your name at the top.)\n` : 'Password: the one you already use for Pick\'Em\n') +
+    `\nOn iPhone, open the link in Safari, tap Share, then Add to Home Screen, so it opens like an app and can send you reminders.`;
+}
+async function copyLoginMessage() {
+  const t = $('#numsg');
+  try { await navigator.clipboard.writeText(t.value); toast('Copied. Paste it into a text or email.'); }
+  catch (e) { t.focus(); t.select(); toast('Select the message and copy it'); }
 }
 
 // ---------------------------------------------------------------- rendering
@@ -691,7 +706,7 @@ function setPeriod(i, dir) {
   games = LS('games.' + wk()) || [];
   updateHeader();
   const m = $('#wkmid'); m.classList.remove('slide-l', 'slide-r'); void m.offsetWidth; m.classList.add(dir > 0 ? 'slide-l' : 'slide-r');
-  render(); setStatus('Loading ' + period.label + '\u2026'); loadGames(false);
+  render(); loadGames(false);
 }
 // ---------------------------------------------------------------- administrator: reminder emails
 let emails = {};                                     // username -> address (only the administrator can read these)
@@ -763,14 +778,14 @@ async function createDatabase() {
   const m = $('#newdbmsg'), name = $('#newdb').value.trim();
   m.classList.remove('ok');
   if (!/^[A-Za-z0-9 _-]{1,30}$/.test(name)) { m.textContent = 'Use up to 30 letters, numbers, spaces, - or _.'; return; }
-  if (leagues.some(l => l.toLowerCase() === name.toLowerCase())) { m.textContent = 'You already have a database with that name.'; return; }
+  if (leagues.some(l => l.toLowerCase() === name.toLowerCase())) { m.textContent = 'You already have a league with that name.'; return; }
   $('#newdbbtn').disabled = true;
   try {
     await dbCall('PUT', cfg.url + `/access/${encodeURIComponent(auth.user)}/leagues/${encodeURIComponent(name)}`, true);
     const me = myProfile() || (auth.user.charAt(0).toUpperCase() + auth.user.slice(1));
     await dbCall('PUT', cfg.url + `/leagues/${encodeURIComponent(name)}/profiles/${encodeURIComponent(me)}`, true);
     leagues = [...leagues, name].sort(cmp); setLS('leagues', leagues);
-    adminLog(`Created the database "${name}"`);
+    adminLog(`Created the league "${name}"`);
     $('#newdb').value = ''; toast(`Created "${name}". Add players to it here.`);
     await enterLeague(name); showTab('admin');
   } catch (e) { m.textContent = friendly(e); }
@@ -932,15 +947,15 @@ function miniStats(g, t) {
 }
 
 // ---------------------------------------------------------------- one game at a time
-let listMode = false;                 // "Show all games" was tapped
+let picksView = LS('picksView') === 'all' ? 'all' : 'one';   // the One at a time | All games switch (remembered)
 let animateList = true, justPicked = null, lastWz = null;   // list entrance, pop on the team just picked, wizard slide-in
 const skipped = new Set();            // games skipped for now
 const pickable = g => g.state === 'pre' && !(Date.parse(g.date) <= Date.now());
 const toPick = () => games.filter(g => pickable(g) && !picks[pk(profile, g.id)]);
 let wzFirst = null;                    // a game tapped in the list: shown first on the one-at-a-time screen
-function resetWizard() { listMode = false; skipped.clear(); wzFirst = null; }
+function resetWizard() { skipped.clear(); wzFirst = null; }
 const clearable = () => mine(profile) ? games.filter(g => pickable(g) && picks[pk(profile, g.id)]) : [];
-const clearBtn = () => clearable().length ? '<button type="button" class="btn clear" data-act="clear">Clear all picks</button>' : '';
+const clearLink = () => clearable().length ? '<div class="clearrow"><button type="button" class="linkbtn danger" data-act="clear">Clear my picks for this week</button></div>' : '';
 /** Removes your picks for this week on games that haven't kicked off. Started games keep theirs. */
 function clearAll() {
   const list = clearable();
@@ -1000,18 +1015,25 @@ function injuryBox(g, d) {
   const col = (list, r) => `<div class="col${r ? ' r' : ''}">${list.map(i => `<div><b>${esc(i.who)}</b> ${esc(i.pos)}<br><span class="st ${cls(i.st)}">${esc(i.st)}</span> ${esc(i.what)}</div>`).join('') || '<div class="muted">None listed</div>'}</div>`;
   return `<div class="wzbox"><h4>Injury report</h4><div class="inj">${col(a, false)}${col(h, true)}</div></div>`;
 }
+/** ESPN's chance of each team winning: the single most useful number, so it sits right under the teams. */
+function probBox(g, d) {
+  if (!d || !d.prob || !(d.prob.home || d.prob.away)) return '';
+  const tot = d.prob.home + d.prob.away || 1, ap = d.prob.away / tot * 100;
+  return `<div class="wzbox probbox"><h4>ESPN win chance</h4><div class="probt"><span>${esc(g.away.abbr)} ${d.prob.away.toFixed(0)}%</span><span>${d.prob.home.toFixed(0)}% ${esc(g.home.abbr)}</span></div>` +
+    `<div class="prob"><span style="width:${ap}%;background:${esc(g.away.color)}"></span><span style="flex:1;background:${esc(g.home.color)}"></span></div></div>`;
+}
 function formBox(g, d) {
   const dots = abbr => (d.last5[abbr] || []).map(r => `<span class="${r === 'W' ? 'w' : r === 'L' ? 'x' : ''}">${esc(r)}</span>`).join(' ') || '–';
-  let out = '';
-  if (d.prob && (d.prob.home || d.prob.away)) {
-    const tot = d.prob.home + d.prob.away || 1, ap = d.prob.away / tot * 100;
-    out += `<h4>ESPN win chance</h4><div class="probt"><span>${esc(g.away.abbr)} ${d.prob.away.toFixed(0)}%</span><span>${d.prob.home.toFixed(0)}% ${esc(g.home.abbr)}</span></div>` +
-      `<div class="prob"><span style="width:${ap}%;background:${esc(g.away.color)}"></span><span style="flex:1;background:${esc(g.home.color)}"></span></div>`;
-  }
-  if (d.last5[g.away.abbr] || d.last5[g.home.abbr])
-    out += `<h4 style="margin-top:10px">Last 5 games</h4><div class="cmp"><div class="l dots">${dots(g.away.abbr)}</div><div class="k">old → new</div><div class="r dots">${dots(g.home.abbr)}</div></div>`;
-  return out ? `<div class="wzbox">${out}</div>` : '';
+  if (!d.last5[g.away.abbr] && !d.last5[g.home.abbr]) return '';
+  return `<div class="wzbox"><h4>Last 5 games</h4><div class="cmp"><div class="l dots">${dots(g.away.abbr)}</div><div class="k">old → new</div><div class="r dots">${dots(g.home.abbr)}</div></div></div>`;
 }
+const allStats = (g, d) => oddsBox(g, d) + compareBox(g, d) + leadersBox(g, d) + injuryBox(g, d) + formBox(g, d);
+/** The rest of the stats, folded away until asked for (the choice is remembered). */
+function moreStats(g, d) {
+  const html = allStats(g, d);
+  return html ? `<details class="more"${LS('moreStats') ? ' open' : ''}><summary>More stats<small>Betting line, season averages, leaders, injuries, recent form</small></summary>${html}</details>` : '';
+}
+const statsWait = g => sumFail.has(g.id) ? `<div class="wzwait">Couldn't load stats from ESPN. Records are still shown above.</div>` : `<div class="wzwait loading">Loading stats\u2026</div>`;
 function renderWizard(list) {
   const g = list[0], total = games.filter(pickable).length, done = total - toPick().length;
   const d = summaryOf(g);
@@ -1020,13 +1042,28 @@ function renderWizard(list) {
   $('#summary').innerHTML = '';
   $('#games').classList.remove('stagger');
   const fresh = lastWz !== g.id; lastWz = g.id; animateList = true;
-  $('#games').innerHTML = `<div class="wz${fresh ? ' enter' : ''}">${clearBtn()}<div class="wzhead"><b>Pick ${done + 1} of ${total}</b><span>${kickoff(g)}</span></div>` +
+  $('#games').innerHTML = `<div class="wz${fresh ? ' enter' : ''}"><div class="wzhead"><b>Pick ${done + 1} of ${total}</b><span>${kickoff(g)}</span></div>` +
     `<div class="wzbar"><span style="width:${total ? done / total * 100 : 0}%"></span></div>` +
-    `<div class="wzteams">${wzTeam(g, 'away')}<div class="wzat">@</div>${wzTeam(g, 'home')}</div>` +
-    (d ? oddsBox(g, d) + compareBox(g, d) + leadersBox(g, d) + injuryBox(g, d) + formBox(g, d)
-       : sumFail.has(g.id) ? `<div class="wzwait">Couldn't load stats from ESPN. Records are still shown above.</div>` : `<div class="wzwait loading">Loading stats\u2026</div>`) +
-    `<div class="wzfoot"><button type="button" class="btn alt" data-act="skip" data-g="${esc(g.id)}">Skip for now</button>` +
-    `<button type="button" class="btn alt" data-act="all">Show all games</button></div></div>`;
+    `<p class="wzhint">Tap the team you think will win.</p>` +
+    `<div class="wzteams">${wzTeam(g, 'away')}<div class="wzat" aria-label="at">@</div>${wzTeam(g, 'home')}</div>` +
+    (d ? probBox(g, d) + moreStats(g, d) : statsWait(g)) +
+    `<div class="wzfoot"><button type="button" class="btn alt" data-act="skip" data-g="${esc(g.id)}">Skip this game for now</button></div></div>` + clearLink();
+}
+/** One game's matchup and stats (from All games), with its teams to pick from. */
+function matchupHtml(g) {
+  const d = g.state === 'pre' ? summaryOf(g) : null, pick = picks[pk(profile, g.id)], canPick = mine(profile) && pickable(g);
+  if (g.state === 'pre') loadSummary(g);
+  const team = side => { const b = wzTeam(g, side); return pick === g[side].abbr ? b.replace('class="wzteam"', 'class="wzteam sel"').replace('>PICK<', '>YOUR PICK<') : b; };
+  return `<p class="muted" style="margin:0 2px 10px">${kickoff(g)}</p>` +
+    (canPick ? `<p class="wzhint">Tap the team you think will win.</p><div class="wzteams">${team('away')}<div class="wzat">@</div>${team('home')}</div>` : '') +
+    (d ? probBox(g, d) + allStats(g, d) : g.state === 'pre' ? statsWait(g) : '<p class="muted">Stats before kickoff only.</p>');
+}
+let sheetGame = null;                                  // the game whose matchup is open in the sheet
+function openMatchup(id) {
+  const g = games.find(x => x.id === id);
+  if (!g) return;
+  sheetGame = id;
+  openSheet(`${g.away.abbr} @ ${g.home.abbr}`, matchupHtml(g));
 }
 /** iPhone Duo: every game in a list on the left, the chosen game's matchup and stats on the right. */
 function renderPicksDuo(hint) {
@@ -1055,20 +1092,19 @@ function renderPicksDuo(hint) {
     if (g.state === 'pre') loadSummary(g);
     const team = side => { const b = wzTeam(g, side); return pick === g[side].abbr ? b.replace('class="wzteam"', 'class="wzteam sel"').replace('>PICK<', '>PICKED<') : b; };
     pane = `<div class="wzhead"><b>${esc(g.away.abbr)} @ ${esc(g.home.abbr)}</b><span>${g.state === 'pre' ? kickoff(g) : esc(g.detail)}</span></div>` +
-      (canPick ? `<div class="wzteams">${team('away')}<div class="wzat">@</div>${team('home')}</div><p class="muted dhint">${pick ? 'Tap the other team to change your pick, or the same team to clear it.' : 'Tap a team to pick it.'}</p>`
-        : `<div class="card">${teamBtn(g, 'away')}${mid(g)}${teamBtn(g, 'home')}</div><p class="muted dhint">${g.state === 'pre' ? '' : 'This game has started: picks are locked.'}</p>`) +
-      (d ? oddsBox(g, d) + compareBox(g, d) + leadersBox(g, d) + injuryBox(g, d) + formBox(g, d)
-        : g.state === 'pre' ? (sumFail.has(g.id) ? '<div class="wzwait">Couldn\'t load stats from ESPN.</div>' : '<div class="wzwait loading">Loading stats\u2026</div>') : '');
+      (canPick ? `<p class="wzhint">${pick ? 'Tap the other team to change your pick.' : 'Tap the team you think will win.'}</p><div class="wzteams">${team('away')}<div class="wzat">@</div>${team('home')}</div>`
+        : `<div class="card">${teamBtn(g, 'away')}${mid(g)}${teamBtn(g, 'home')}</div><p class="muted dhint">${g.state === 'pre' ? '' : 'This game has started, so picks are locked.'}</p>`) +
+      (d ? probBox(g, d) + allStats(g, d) : g.state === 'pre' ? statsWait(g) : '');
   }
   const listTop = (document.querySelector('#games .dlist') || {}).scrollTop || 0;
-  $('#games').innerHTML = clearBtn() + `<div class="duo2"><div class="dlist">${rows}</div><div class="dpane">${pane}</div></div>`;
+  $('#games').innerHTML = `<div class="duo2"><div class="dlist">${rows}</div><div class="dpane">${pane}</div></div>` + clearLink();
   const dl = document.querySelector('#games .dlist'); if (dl) dl.scrollTop = listTop;
 }
 function mid(g) {
   const sc = g.state === 'pre' ? '@' : `${g.away.score} \u2013 ${g.home.score}`;
   const st = g.state === 'in' ? `<div class="st live"><span class="dot"></span>LIVE<br>${esc(g.detail)}</div>`
     : g.state === 'post' ? `<div class="st fin">${esc((g.detail || 'Final').toUpperCase())}</div>`
-    : `<div class="st">${esc(g.detail)}</div>`;
+    : `<div class="st">${esc(shortKick(g))}${g.tv ? '<br>' + esc(g.tv) : ''}</div>`;            // the time where you are
   return `<div class="mid"><div class="sc">${sc}</div>${st}</div>`;
 }
 
@@ -1102,36 +1138,61 @@ function showPicksTop() {
 }
 function renderPicks() {
   const anchor = listAnchor(); tapped = null;
+  renderHowto(); renderWeekBanner();
   if (!profile) {
-    $('#summary').innerHTML = isAdmin() ? "Your name isn't on this database's player list yet. Add it on the <b>Admin</b> tab to make picks."
-      : "Your name isn't on this database's player list yet, so you can't make picks. Ask the administrator to add it.";
+    $('#viewsw').classList.add('hide'); $('#allset').classList.add('hide');
+    $('#summary').innerHTML = isAdmin() ? "Your name isn't on this league's player list yet. Add yourself on the <b>Admin</b> page (tap your name) to make picks."
+      : "Your name isn't on this league's player list yet, so you can't make picks. Ask your league's administrator to add you.";
     $('#games').innerHTML = ''; return;
   }
-  const hint = mine(profile) ? (toPick().length ? 'Tap an open game to see its matchup and pick it. ' : '') + 'Tap a picked team again to clear it. Picks lock at kickoff.' +
-      (lgSettings.hidePicks ? " The other players can't see your picks until each game kicks off." : '')
+  const own = mine(profile), openNow = games.filter(pickable);
+  const hint = own ? 'Tap the team you think will win. Tap the other team to change a pick. Each pick locks when its game kicks off.' +
+      (lgSettings.hidePicks ? " Nobody else sees your picks until each game kicks off." : '')
     : myProfile() ? `You're looking at ${esc(profile)}'s picks. You can only pick for yourself.`
-    : "Your name isn't on the list yet, so you can't make picks. Ask the administrator to add it.";
+    : "Your name isn't on the list yet, so you can't make picks. Ask your league's administrator to add you.";
+  $('#viewsw').classList.toggle('hide', !own || !openNow.length || isDuo);
+  $('#viewsw').querySelectorAll('[data-view]').forEach(b => { const on = b.dataset.view === picksView; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); });
+  renderAllSet();
   if (isDuo) { renderPicksDuo(hint); return; }
-  const open = mine(profile) && !listMode ? toPick().filter(g => !skipped.has(g.id)) : [];
-  const fi = wzFirst ? open.findIndex(g => g.id === wzFirst) : -1;
-  if (fi > 0) open.unshift(open.splice(fi, 1)[0]);               // the game tapped in the list comes first
-  if (open.length) { renderWizard(open); return; }
+  if (own && picksView === 'one') {
+    const open = toPick().filter(g => !skipped.has(g.id));
+    const fi = wzFirst ? open.findIndex(g => g.id === wzFirst) : -1;
+    if (fi > 0) open.unshift(open.splice(fi, 1)[0]);
+    if (open.length) { renderWizard(open); return; }
+  }
+  renderList(hint);
+  restoreAnchor(anchor);
+}
+/** All games: the week as a list, open games first. Tapping a team picks it; Matchup & stats has the details. */
+function renderList(hint) {
   let made = 0, w = 0, l = 0, pend = 0;
   games.forEach(g => { const o = outcome(profile, g); if (o !== 'N') made++; if (o === 'W') w++; if (o === 'L') l++; if (o === 'P') pend++; });
-  const left = mine(profile) ? toPick().length : 0;
+  const own = mine(profile), skippedLeft = own && picksView === 'one' ? toPick().filter(g => skipped.has(g.id)).length : 0;
   loadSummaries(games);
-  $('#summary').innerHTML = `<b>Your picks</b><div class="stats"><span class="stat">${made}/${games.length} <i>picked</i></span>` +
+  $('#summary').innerHTML = (skippedLeft ? `<div class="pnote skipnote">You skipped ${skippedLeft} game${skippedLeft === 1 ? '' : 's'}. <button type="button" class="linkbtn" data-act="unskip">Pick ${skippedLeft === 1 ? 'it' : 'them'} now</button></div>` : '') +
+    `<b>Your picks</b><div class="stats"><span class="stat">${made}/${games.length} <i>picked</i></span>` +
     `<span class="stat" style="color:var(--green)">${w} <i>correct</i></span><span class="stat" style="color:var(--bad)">${l} <i>wrong</i></span>` +
     `<span class="stat">${pend} <i>pending</i></span></div><small>${hint}</small>`;
   const stag = animateList; animateList = false;
   $('#games').classList.toggle('stagger', stag);
-  $('#games').innerHTML = games.length
-    ? clearBtn() +
-      games.map((g, i) => `<div class="card" style="--i:${Math.min(i, 12)}">${teamBtn(g, 'away')}${mid(g)}${teamBtn(g, 'home')}</div>`).join('')
-    : '<div class="empty">No games to show for this week.</div>';
-  restoreAnchor(anchor);
+  if (!games.length) { $('#games').innerHTML = '<div class="empty">No games to show for this week.</div>'; return; }
+  const openG = games.filter(pickable), locked = games.filter(g => !pickable(g));
+  let i = 0;
+  const card = g => `<div class="card" style="--i:${Math.min(i++, 12)}">${teamBtn(g, 'away')}${mid(g)}${teamBtn(g, 'home')}` +
+    (pickable(g) ? `<button type="button" class="matchup" data-matchup="${esc(g.id)}">Matchup &amp; stats ›</button>` : '') + '</div>';
+  $('#games').innerHTML = (openG.length ? `<h4 class="grp">Open: you can pick or change these until kickoff (${openG.length})</h4>` + openG.map(card).join('') : '') +
+    (locked.length ? `<h4 class="grp">Started or final (${locked.length})</h4>` + locked.map(card).join('') : '') + clearLink();
 }
-
+/** "You're all set" once every open game this week is picked, and (below the games) a one-time offer of reminders. */
+function renderAllSet() {
+  const box = $('#allset'), own = mine(profile), openNow = games.filter(pickable);
+  let html = '';
+  if (own && openNow.length && !toPick().length)
+    html += `<div class="allset"><b>✓ You're all set for ${esc(period.label)}</b><span>All ${openNow.length} open game${openNow.length === 1 ? ' is' : 's are'} picked. You can change a pick until its game kicks off.</span></div>`;
+  box.innerHTML = html; box.classList.toggle('hide', !html);
+  const offer = remindOffer();                          // below the games, so it never sits between you and your picks
+  $('#offer').innerHTML = offer; $('#offer').classList.toggle('hide', !offer);
+}
 function renderScore() {
   const me = myProfile(), cols = [...(me ? [me] : []), ...profiles.filter(p => p !== me)];   // your column first
   const n = cols.length, W = Array(n).fill(0), L = Array(n).fill(0), P = Array(n).fill(0), N = Array(n).fill(0);
@@ -1239,9 +1300,10 @@ function renderStandings() {
   renderPreseason();
   renderTrophies(st, winners, shown);
   renderMyStats(weeks);
-  if (!seasonBusy) $('#stnote').textContent = weeks.length
-    ? 'Ranked by correct picks, then +/\u2212 (the margins of the games picked: won by adds, lost by subtracts), then Pct. Weekly columns show correct picks.' +
-      (was ? ` Arrows: change since before ${weekLabel(was.key)}.` : '') + (me && profiles.length > 1 ? ' Tap a name to compare picks.' : '')
+  if (!seasonBusy) $('#stnote').innerHTML = weeks.length
+    ? 'Ranked by correct picks. The week columns show each week\'s correct picks.' +
+      (was ? ` Arrows show moves since before ${esc(weekLabel(was.key))}.` : '') + (me && profiles.length > 1 ? ' Tap a name to compare picks.' : '') +
+      ' <button type="button" class="linkbtn" data-help="rank">How ranking works</button>'
     : preWeeks().length ? 'The season standings start with Week 1. Preseason picks are ranked separately below.'
     : 'Make some picks and the standings will build here.';
 }
@@ -1408,9 +1470,9 @@ function renderTrophies(st, winners, yr) {
   const streak = Math.max(0, ...st.map(s => s.best)), sb = [5, 4].map(w => LS(`games.${yr}-3-${w}`)).find(l => l && l.length) || [];   // the Super Bowl was week 5 until 2026
   const champ = weekIsFinal(sb) && st.length ? st[0].p : null;      // standings are already in rank order
   const rows = st.filter(s => s.won || s.perfect || (streak && s.best === streak)).map(s => `<div class="tr"><b>${esc(s.p)}</b><span>` +
-    (s.p === champ ? '<i title="Season champion">&#128081; Champion</i>' : '') +
-    (s.won ? `<i title="Weeks won">&#127942; ${s.won}</i>` : '') + (s.perfect ? `<i title="Perfect weeks">&#128175; ${s.perfect}</i>` : '') +
-    (streak > 2 && s.best === streak ? `<i title="Longest streak of correct picks">&#128293; ${streak} in a row</i>` : '') + '</span></div>').join('');
+    (s.p === champ ? '<i>&#128081; Season champion</i>' : '') +
+    (s.won ? `<i>&#127942; ${s.won} week${s.won === 1 ? '' : 's'} won</i>` : '') + (s.perfect ? `<i>&#128175; ${s.perfect} perfect week${s.perfect === 1 ? '' : 's'}</i>` : '') +
+    (streak > 2 && s.best === streak ? `<i>&#128293; ${streak} right in a row</i>` : '') + '</span></div>').join('');
   box.innerHTML = `<div class="wzbox" style="margin:0 12px 12px"><h4>Trophy case</h4>${rows}` +
     `<div class="wkw">${winners.slice().reverse().map(w => `<span>${esc(weekLabel(w.key))}: <b>${w.names.map(esc).join(', ')}</b> (${w.best})</span>`).join('')}</div></div>`;
 }
@@ -1510,10 +1572,11 @@ function showTab(t) {
   }
   if (t !== 'prof' && t !== 'admin') lastTab = t;
   if (to !== from && from >= 0) scrollToContent();                   // a new tab starts at its top
+  renderWeekBanner();
   $('#weeknav').classList.toggle('collapsed', t === 'live' || t === 'admin' || t === 'prof');
   moveTabIndicator();
   if (t === 'stand') { loadSeason(false); loadArchives(); }
-  if (t === 'admin') { renderAdmin(); loadCfpAdmin(); loadArchives(); checkRules(false); loadEmails(); loadMailLog(); loadNotifySettings(); loadActivity(); if (Date.now() - live.at > 60000) loadLive(); }
+  if (t === 'admin') { if (!$('#nupass').value) $('#nupass').value = newPassword(); renderAdmin(); loadCfpAdmin(); loadArchives(); checkRules(false); loadEmails(); loadMailLog(); loadNotifySettings(); loadActivity(); if (Date.now() - live.at > 60000) loadLive(); }
   if (t === 'live') { renderLive(); if (Date.now() - live.at > 15000) loadLive(); if (liveGame) loadGameSummary(liveGame); }
 }
 /** Scrolls up to the top of the page's content, leaving the header scrolled away if it already was. */
@@ -1561,12 +1624,12 @@ function setMode(m) {
   if (m === 'cfp') {
     for (const n of TABS) $('#' + n).classList.add('hide');
     const sec = $('#cfp'); sec.classList.remove('hide', 'view'); void sec.offsetWidth; sec.classList.add('view');
-    setStatus(cfp.at ? 'Updated ' + new Date(cfp.at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) : 'Loading…', 'cfp');
+    showNet(); renderWeekBanner();
     renderCfp(); loadCfp(false);
   } else {
     $('#cfp').classList.add('hide');
     showTab(lastTab || 'picks');
-    setStatus('Updated ' + timeStr());
+    showNet(); renderWeekBanner();
   }
   window.scrollTo(0, 0);
 }
@@ -1588,8 +1651,8 @@ async function loadCfp(force) {
     loadCfbLive();
     if (!cfp.chosen && cfp.br && cfp.br.set) cfp.tab = 'br';      // once the bracket is out, open on it
     cfp.at = Date.now();
-    setStatus('Updated ' + timeStr(), 'cfp');
-  } catch (e) { setStatus('Offline – try Refresh', 'cfp'); }
+    net.cfp = false; showNet();
+  } catch (e) { net.cfp = true; showNet(); }
   cfp.busy = false;
   renderCfp();
 }
@@ -1611,6 +1674,11 @@ function renderCfp() {
   if (!K) { box.innerHTML = '<div class="cfpinfo">Loading…</div>'; return; }
   if (cfp.tab === 'live') { renderCfpLive(); return; }
   box.innerHTML = cfp.tab === 'top' ? cfpTopHtml() : cfp.tab === 'br' ? cfpBracketHtml() : cfpBoardHtml();
+  const tree = box.querySelector('.tree'), bar = box.querySelector('.roundbar');
+  if (tree && bar) tree.addEventListener('scroll', () => {      // the round bar follows the bracket as it scrolls
+    const cols = [...tree.querySelectorAll('.tcol')], at = cols.findIndex(c => c.offsetLeft + c.offsetWidth / 2 > tree.scrollLeft + 16);
+    bar.querySelectorAll('[data-col]').forEach((b, i) => b.classList.toggle('on', i === Math.max(0, at)));
+  }, {passive: true});
 }
 
 // ---- Live (college): playoff games and games with a Top 25 team
@@ -1731,13 +1799,41 @@ const cfpPicksOf = who => who ? (((cfp.all || {})[who] || {}).p || {}) : ((cfp.d
 
 function cfpBracketHtml() {
   const br = cfp.br;
-  if (!br || !br.set) return projectionHtml();
+  if (!br || !br.set) return cfpIntro() + projectionHtml();
   const me = myProfile(), locked = cfpLocked();
+  // first visit with nothing picked: what the challenge is, before the first game
+  if (me && !locked && !C_picked() && !seen('cfpstart' + cfp.season)) return cfpStartHtml();
   if (!cfp.sub) cfp.sub = locked || !me ? 'full' : 'pick';
   if (cfp.sub === 'pick' && (locked || !me)) cfp.sub = 'full';
   const pills = locked || !me ? '' : `<div class="pills">${!locked && me ? `<button type="button" data-sub="pick"${cfp.sub === 'pick' ? ' class="on"' : ''}>Pick</button>` : ''}` +
     `<button type="button" data-sub="full"${cfp.sub === 'full' ? ' class="on"' : ''}>Full bracket</button></div>`;
   return pills + (cfp.sub === 'pick' ? cfpWizardHtml() : fullBracketHtml());
+}
+
+const C_picked = () => K ? K.ORDER.filter(k => cfpPicksOf(null)[k]).length : 0;
+/** Before Selection Sunday: what the bracket challenge is, above the projected bracket. */
+const cfpIntro = () => `<div class="howto cfpintro"><h3>The bracket challenge</h3><p>When the 12 playoff teams are announced on Selection Sunday, ` +
+  `you'll pick the winner of every playoff game here and compete with your league on Standings. Until then, this is what the playoff would look like if the season ended this week.</p>` +
+  `<div class="row"><button type="button" class="btn alt" data-help="cfp">How it works</button></div></div>`;
+/** Once the bracket is set, the first time you open it: how it works, then Start my bracket. */
+function cfpStartHtml() {
+  const sch = K.SCORING[cfp.s.scoring] || K.SCORING.A, top = [1, 2, 3, 4].map(n => cfp.br.seeds[n]).filter(Boolean);
+  return `<div class="howto cfpstart"><h3>Pick your playoff bracket</h3>` +
+    (top.length ? `<p class="muted">The 12 teams are set. Top seeds: ${top.map(t => esc(t.name)).join(', ')}.</p>` : '') +
+    `<ul><li>Pick the winner of all 11 games, from the first round to the national championship.</li>` +
+    `<li>The teams you pick move on in your bracket, so later games show your winners.</li>` +
+    `<li>Points: ${esc(sch.about)}.</li>` +
+    `<li>Last, a tiebreaker: guess the total points in the title game.</li>` +
+    `<li>Your bracket locks at the first kickoff, <b>${esc(fmtWhen(cfp.br.lock))}</b>. Nobody sees it until then.</li></ul>` +
+    `<div class="row"><button type="button" class="btn" data-cfpstart>Start my bracket</button><button type="button" class="btn alt" data-cfpstart="full">See the bracket first</button></div></div>`;
+}
+/** How far along your bracket is, round by round (tap a round to go to it). */
+function roundChips(picks, tb) {
+  const C = K, rounds = [['Round 1', 0], ['Quarters', 1], ['Semis', 2], ['Final', 3]];
+  return `<div class="rounds">` + rounds.map(([name, r]) => {
+    const ks = C.ORDER.filter(k => C.roundOf(k) === r), n = ks.filter(k => picks[k]).length;
+    return `<button type="button" class="rchip${n === ks.length ? ' done' : ''}" data-round="${r}">${name} <b>${n}/${ks.length}</b></button>`;
+  }).join('') + `<span class="rchip${typeof tb === 'number' ? ' done' : ''}">Tiebreaker <b>${typeof tb === 'number' ? '✓' : '—'}</b></span></div>`;
 }
 
 // ---- one game at a time
@@ -1747,13 +1843,19 @@ function cfpWizardHtml() {
   const known = k => sides[k][0] && sides[k][1];
   const open = C.ORDER.filter(k => known(k) && !picks[k] && !cfp.skipped.has(k));
   const k = cfp.focus && known(cfp.focus) ? cfp.focus : open[0];
-  const head = `<div class="cfphead"><h2>Your bracket</h2><div class="cfpbar"><span class="stat">${n}/11 <i>picked</i></span>` +
-    `<span class="stat"><i>locks</i> ${esc(fmtWhen(br.lock))}</span></div><p id="cfpsave">${esc(cfp.saveMsg || 'Your picks save as you go.')}</p></div>`;
+  const tb = (cfp.draft || {}).tb;
+  const head = `<div class="cfphead"><h2>Your bracket</h2><p>Locks <b>${esc(fmtWhen(br.lock))}</b>. Nobody sees it until then.</p>` +
+    roundChips(picks, tb) + `<p id="cfpsave">${esc(cfp.saveMsg || 'Your picks save as you go.')}</p></div>`;
   if (!k) {
     const ch = picks.f && br.teams[picks.f];
-    if (n === 11) return head + `<div class="wzbox" style="margin-top:4px"><h4>Bracket complete</h4>${champHtml(ch)}${tiebreakHtml(cfp.draft, true)}` +
-      `<div class="wzfoot"><button type="button" class="btn alt" data-sub="full">See the full bracket</button></div></div>`;
-    return head + `<div class="cfpinfo">You skipped ${cfp.skipped.size} game${cfp.skipped.size === 1 ? '' : 's'}. <div class="wzfoot"><button type="button" class="btn alt" data-unskip>Pick them now</button>` +
+    if (n === 11 && typeof tb !== 'number')               // the last step: the tiebreaker
+      return head + `<div class="wz"><div class="wzhead"><b>Last step: the tiebreaker</b><span>${esc(C.ROUND_NAMES[3])}</span></div>` +
+        `<div class="wzbox">${champHtml(ch)}<p class="tbq">How many points will both teams score <b>in total</b> in the national championship game? It only counts if players tie on points.</p>` +
+        `<div class="tbrow"><input id="cfptb" type="number" inputmode="numeric" min="0" max="250" placeholder="e.g. 52" aria-label="Total points in the title game"><button type="button" class="btn" data-tbsave>Finish my bracket</button></div></div></div>`;
+    if (n === 11) return head + `<div class="wzbox donebox"><h4>\u2713 Your bracket is complete</h4>${champHtml(ch)}${tiebreakHtml(cfp.draft, true)}` +
+      `<p class="muted">You can change any pick until <b>${esc(fmtWhen(br.lock))}</b>. After that, everyone's brackets show on Standings.</p>` +
+      `<div class="wzfoot"><button type="button" class="btn alt" data-sub="full">See or change my bracket</button></div></div>`;
+    return head + `<div class="cfpinfo">You skipped ${cfp.skipped.size} game${cfp.skipped.size === 1 ? '' : 's'}. <div class="wzfoot"><button type="button" class="btn alt" data-unskip>Pick ${cfp.skipped.size === 1 ? 'it' : 'them'} now</button>` +
       `<button type="button" class="btn alt" data-sub="full">Full bracket</button></div></div>`;
   }
   const [a, b] = sides[k], r = C.roundOf(k), real = br.slot[k].game;
@@ -1771,13 +1873,14 @@ function cfpWizardHtml() {
       (t.logo ? `<img src="${esc(t.logo)}" alt="">` : '') + `<span class="ab">${esc(t.abbr)}</span><span class="nm">${esc(t.name)}</span>` +
       `<span class="rec">${esc((info && info.rec) || t.rec || '–')}</span><span class="sub">#${t.seed} seed${info && info.standing ? ' • ' + esc(info.standing) : ''}</span>` +
       (typeof C.SLOTS[k][sides[k].indexOf(t.id)] === 'string' ? '<span class="sub adv">\u2714 Advanced in your bracket</span>' : '') +
-      `<span class="go">${picked ? 'PICKED' : 'PICK'}</span></button>`;
+      `<span class="go">${picked ? 'YOUR PICK' : 'PICK'}</span></button>`;
   };
   return head + `<div class="wz"><div class="wzhead"><b>${esc(C.ROUND_NAMES[r])}</b><span>${esc(when)}</span></div>` +
     `<div class="wzbar"><span style="width:${n / 11 * 100}%"></span></div>` +
+    `<p class="wzhint">${r ? 'Your winners from earlier rounds meet here. ' : ''}Tap the team you think will win.</p>` +
     `<div class="wzteams">${btn(left)}<div class="wzat">vs</div>${btn(right)}</div>` +
-    (d === 'loading' ? '<div class="wzwait loading">Loading stats…</div>' : d === 'fail' ? '<div class="wzwait">Couldn\'t load stats from ESPN. Try Refresh.</div>'
-      : oddsBox(gg, d) + compareBox(gg, d) + leadersBox(gg, d) + injuryBox(gg, d) + formBox(gg, d)) +
+    (d === 'loading' ? '<div class="wzwait loading">Loading stats…</div>' : d === 'fail' ? '<div class="wzwait">Couldn\'t load stats from ESPN. Pull down to try again.</div>'
+      : probBox(gg, d) + moreStats(gg, d)) +
     `<div class="wzfoot">${picks[k] ? '' : `<button type="button" class="btn alt" data-wzskip="${k}">Skip for now</button>`}` +
     `<button type="button" class="btn alt" data-sub="full">Full bracket</button></div></div>`;
 }
@@ -1861,10 +1964,17 @@ function fullBracketHtml() {
   html += `<div class="cfphead"><h2>${who ? esc(who) + '’s bracket' : me ? 'Your bracket' : 'The bracket'}</h2><div class="cfpbar">` + (locked
     ? `<span class="stat">${sc.pts} <i>points</i></span><span class="stat">${sc.max} <i>max possible</i></span><span class="stat" style="color:var(--green)">${sc.right} <i>right</i></span><span class="stat" style="color:var(--bad)">${sc.wrong} <i>wrong</i></span>`
     : `<span class="stat">${n}/11 <i>picked</i></span><span class="stat"><i>locks</i> ${esc(fmtWhen(br.lock))}</span>`) + '</div>' +
-    `<p id="cfpsave">${editable ? 'Tap a team to pick it, or Stats for the matchup. ' + esc(cfp.saveMsg || '') : locked ? 'Brackets are locked. Scroll sideways to see every round.' : ''}</p></div>`;
-  html += treeHtml(br, picks, {editable, sc, stats: editable});
+    `<p id="cfpsave">${editable ? 'Tap a team to pick it, or Stats for the matchup. ' + esc(cfp.saveMsg || '') : locked ? 'Brackets are locked.' : ''}</p></div>`;
+  html += roundBar(editable ? picks : null) + treeHtml(br, picks, {editable, sc, stats: editable});
   html += `<div style="padding:0 4px">${tiebreakHtml(b, editable)}</div>`;
   return html;
+}
+/** Buttons that scroll the bracket to a round (on a phone only the first two rounds fit). */
+function roundBar(picks) {                            // with your picks so far in each round, while you're picking
+  const count = r => { if (!picks) return ''; const ks = K.ORDER.filter(k => K.roundOf(k) === r); return ` <b>${ks.filter(k => picks[k]).length}/${ks.length}</b>`; };
+  return `<div class="roundbar" aria-label="Go to a round">` + ['Round 1', 'Quarters', 'Semis', 'Final', 'Champion']
+    .map((r, i) => `<button type="button" data-col="${i}"${i ? '' : ' class="on"'}>${r}${i < 4 ? count(i) : ''}</button>`).join('') +
+    `</div><p class="muted swipehint">Swipe sideways, or tap a round, to see the whole bracket.</p>`;
 }
 /** The bracket as columns: First Round | Quarterfinals | Semifinals | Championship | Champion. */
 function treeHtml(br, picks, {editable = false, sc = null, stats = false, proj = false} = {}) {
@@ -1873,11 +1983,11 @@ function treeHtml(br, picks, {editable = false, sc = null, stats = false, proj =
     if (!id) return `<div class="trw ph"><span class="sd"></span><span class="nm">${esc(proj && src && typeof src !== 'number' ? 'TBD' : placeholder(src))}</span></div>`;
     const t = br.teams[id] || {}, picked = !proj && picks[k] === id, res = picked && sc ? sc.by[k] : '';
     const g = br.slot[k].game, gt = g && g.state !== 'pre' && g.teams.find(x => x.id === id);
-    const mark = picked ? (res === 'right' ? '✓' : res === 'wrong' || res === 'dead' ? '✗' : '●') : '';
+    const mark = picked ? (res === 'wrong' || res === 'dead' ? '✗' : '✓') : '';        // ✓ your pick (green once it's right)
     const cls = 'trw' + (picked ? ' sel' : '') + (res === 'right' || res === 'wrong' || res === 'dead' ? ' ' + res : '') + (editable ? ' tap' : '');
     return `<${editable ? 'button type="button"' : 'div'} class="${cls}" data-cs="${k}" data-ct="${esc(id)}" style="--c:${esc(t.color || '#334155')}">` +
       `<span class="sd">${t.seed || ''}</span>${t.logo ? `<img src="${esc(t.logo)}" alt="" loading="lazy">` : '<i></i>'}<span class="nm">${esc(t.abbr || t.name || '')}</span>` +
-      `<span class="sc">${gt ? gt.score : ''}</span><span class="mk">${mark}</span></${editable ? 'button' : 'div'}>`;
+      `<span class="sc">${gt ? gt.score : ''}</span><span class="mk">${mark}</span>${picked ? `<span class="sr">, ${res === 'right' ? 'your pick, right' : res === 'wrong' || res === 'dead' ? 'your pick, wrong' : 'your pick'}</span>` : ''}</${editable ? 'button' : 'div'}>`;
   };
   const box = k => {
     const [x, y] = C.SLOTS[k], s = br.slot[k], [a, b] = proj ? [s.a, s.b] : sides[k], g = s.game;
@@ -1936,7 +2046,7 @@ function projectionHtml() {
 }
 function projHead(poll) {
   const p = cfp.proj, name = p.type === 'cfp' ? 'CFP Rankings' : 'AP Top 25';
-  return `<div class="cfphead"><h2>Projected bracket</h2><div class="wkpick"><button type="button" class="iconbtn" data-pw="-1"${p.week <= 1 ? ' disabled' : ''} aria-label="Earlier week">‹</button>` +
+  return `<div class="cfphead"><h2>Projected bracket</h2><p>If the season ended this week. Use the arrows for earlier weeks.</p><div class="wkpick"><button type="button" class="iconbtn" data-pw="-1"${p.week <= 1 ? ' disabled' : ''} aria-label="Earlier week">‹</button>` +
     `<div><b>${esc(name)} • Week ${p.week}</b><span>${poll && poll.date ? esc(fmtDay(poll.date)) : ''}${p.week === p.latest ? ' • latest' : ''}</span></div>` +
     `<button type="button" class="iconbtn" data-pw="1"${p.week >= p.latest ? ' disabled' : ''} aria-label="Later week">›</button></div></div>`;
 }
@@ -1945,7 +2055,8 @@ function pickCfp(slot, id) {
   if (!cfp.draft || cfpLocked()) return;
   const p = {...cfp.draft.p};
   const wizard = cfp.tab === 'br' && cfp.sub === 'pick';
-  if (p[slot] === id && !wizard) delete p[slot]; else p[slot] = id;   // on the pick screen a tap always picks
+  if (p[slot] === id && !wizard) { toast("That's your pick. Tap the other team to change it."); return; }   // like the NFL picks: no tap-to-clear
+  p[slot] = id;
   cfp.draft.p = K.tidyPicks(cfp.br, p);                // a changed pick clears later picks it breaks
   cfp.skipped.delete(slot);
   saveCfpSoon();
@@ -1980,22 +2091,22 @@ async function saveCfp() {
 // ---- Leaderboard
 function cfpBoardHtml() {
   const br = cfp.br, sch = K.SCORING[cfp.s.scoring] || K.SCORING.A;
-  const foot = `<p class="muted" style="font-size:12px;margin:10px 4px">Scoring: <b>${esc(sch.name)}</b> (${esc(sch.about)}). Ties: most points still possible, then the closest title-game total.</p>`;
-  if (!br || !br.set) return '<div class="cfphead"><h2>Leaderboard</h2></div><div class="cfpinfo">The leaderboard starts once the playoff bracket is set.</div>' + foot;
+  const foot = `<p class="muted" style="font-size:12px;margin:10px 4px">Scoring: <b>${esc(sch.name)}</b> (${esc(sch.about)}). <button type="button" class="linkbtn" data-help="cfp">How it works</button></p>`;
+  if (!br || !br.set) return '<div class="cfphead"><h2>Bracket standings</h2></div><div class="cfpinfo">The standings start once the playoff bracket is set on Selection Sunday.</div>' + foot;
   if (!cfpLocked()) {
     const n = K.ORDER.filter(k => ((cfp.draft || {}).p || {})[k]).length;
-    return `<div class="cfphead"><h2>Leaderboard</h2></div><div class="cfpinfo">Everyone's brackets stay hidden until they lock at the first kickoff, <b>${esc(fmtWhen(br.lock))}</b>. You've picked <b>${n} of 11</b> games.</div>` + foot;
+    return `<div class="cfphead"><h2>Bracket standings</h2></div><div class="cfpinfo">Everyone's brackets stay hidden until they lock at the first kickoff, <b>${esc(fmtWhen(br.lock))}</b>. You've picked <b>${n} of 11</b> games${n < 11 ? '. <button type="button" class="linkbtn" data-gobr>Finish your bracket</button>' : '.'}</div>` + foot;
   }
-  if (!cfp.all) return '<div class="cfphead"><h2>Leaderboard</h2></div><div class="cfpinfo">Loading brackets…</div>';
+  if (!cfp.all) return '<div class="cfphead"><h2>Bracket standings</h2></div><div class="cfpinfo">Loading brackets…</div>';
   const rows = K.leaderboard(br, cfp.all, cfp.s.scoring), me = myProfile(), fin = br.finalTotal !== null;
-  if (!rows.length) return '<div class="cfphead"><h2>Leaderboard</h2></div><div class="cfpinfo">Nobody made a bracket this year.</div>' + foot;
+  if (!rows.length) return '<div class="cfphead"><h2>Bracket standings</h2></div><div class="cfpinfo">Nobody made a bracket this year.</div>' + foot;
   const body = rows.map(r => {
     const ch = r.champ && br.teams[r.champ];
     return `<tr data-view="${esc(r.name)}"${r.name === me ? ' class="mine"' : ''}><td><span class="rk${r.rank <= 3 ? ' r' + r.rank : ''}">${r.rank}</span>${esc(r.name)}</td><td><b>${r.pts}</b></td><td>${r.max}</td>` +
       `<td style="text-align:left">${ch ? `${ch.logo ? `<img src="${esc(ch.logo)}" alt="">` : ''}${esc(ch.abbr)}${br.slot.f.winner ? (br.slot.f.winner === r.champ ? ' ✓' : ' ✗') : ''}` : '—'}</td>` +
       (fin ? `<td>${r.tb ?? '—'}</td>` : '') + '</tr>';
   }).join('');
-  return `<div class="cfphead"><h2>Leaderboard</h2><p>${fin ? 'Final' : 'Tap a player to see their bracket.'}</p></div>` +
+  return `<div class="cfphead"><h2>Bracket standings</h2><p>${fin ? 'Final' : 'Tap a player to see their bracket. Max is the most points they can still reach.'}</p></div>` +
     `<div class="tw" style="margin:6px 0 0"><table class="lbt"><tr><th>Player</th><th>Pts</th><th>Max</th><th>Champion</th>${fin ? `<th>TB (${br.finalTotal})</th>` : ''}</tr>${body}</table></div>` + foot;
 }
 
@@ -2330,6 +2441,7 @@ async function renderPush() {
   if (!vapidKey) { note.textContent = "Notifications aren't set up on the server yet."; btn.classList.add('hide'); return; }
   if (Notification.permission === 'denied') { note.textContent = 'Notifications are blocked for this app. Turn them on in your phone\'s Settings, then come back here.'; btn.classList.add('hide'); return; }
   const sub = await currentSub();
+  pushOn = !!sub;
   note.textContent = sub ? 'On for this device: reminders before kickoff when you have picks to make, and the result of each game you pick. Choose which ones under What you get.'
     : 'Get a reminder before kickoff when you have picks to make, and the result of each game you pick.';
   btn.textContent = sub ? 'Turn off notifications' : 'Turn on notifications';
@@ -2373,10 +2485,19 @@ async function openProfile() {
   $('#pfdbbox').classList.toggle('hide', leagues.length < 2);
   ['#pfemailmsg', '#pfpassmsg'].forEach(k => { $(k).textContent = ''; $(k).classList.remove('ok'); });
   ['#pfcur', '#pfnew', '#pfnew2', '#pfemailpw'].forEach(k => { $(k).value = ''; });
+  $('#pfemailpwrow').classList.add('hide');
   showTab('prof');
   renderPush(); loadPrefs();
   $('#layoutsel').value = LS('layout') || 'auto'; checkDuo();
-  try { $('#pfemail').value = (await dbCall('GET', cfg.url + '/emails/' + encodeURIComponent(auth.user))) || ''; } catch (e) { /* offline */ }
+  $('#pflayout').classList.toggle('hide', !duoScreen() && (LS('layout') || 'auto') === 'auto');   // only for the iPhone Duo
+  try { savedEmail = (await dbCall('GET', cfg.url + '/emails/' + encodeURIComponent(auth.user))) || ''; $('#pfemail').value = savedEmail; } catch (e) { /* offline */ }
+}
+let savedEmail = '';
+/** Changing your email asks for your password; the box for it shows once the email is edited. */
+function emailEdited() {
+  const changed = $('#pfemail').value.trim() !== savedEmail;
+  $('#pfemailpwrow').classList.toggle('hide', !changed);
+  return changed;
 }
 // ---- your own email and notification choices (/prefs/<username>; anything not switched off is on)
 let myPrefs = {};
@@ -2399,6 +2520,7 @@ async function saveProfileEmail() {
     try { await signIn(auth.user, pw); }                 // proves it's you (and refreshes this device's login)
     catch (e) { throw new Error(/INVALID_LOGIN_CREDENTIALS|INVALID_PASSWORD/.test(e.message) ? 'Your current password is wrong.' : friendly(e)); }
     await saveOwnEmail($('#pfemail').value);
+    savedEmail = $('#pfemail').value.trim(); emailEdited();
     $('#pfemailpw').value = ''; m.classList.add('ok'); m.textContent = 'Email saved.';
   } catch (e) { m.textContent = e.status ? friendly(e) : e.message; }
   $('#pfemailbtn').disabled = false;
@@ -2451,6 +2573,68 @@ function updatePicksLeft() {
     ` <span>(${esc(new Date(next).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'}))})</span>`;
 }
 
+// ---------------------------------------------------------------- explaining the game
+// A first-time card on Picks and on the CFP Bracket (dismissed for good with Got it), and the How it works page
+// (the ? in the header), which also opens from the short links on Standings and the CFP pages.
+const seen = k => !!LS('seen.' + k + '.' + (auth ? auth.user : ''));
+const markSeen = k => setLS('seen.' + k + '.' + (auth ? auth.user : ''), Date.now());
+function renderHowto() {
+  const box = $('#howto'), show = mine(profile) && !seen('howto') && !offseason;
+  box.classList.toggle('hide', !show);
+  if (show) box.innerHTML = `<div class="howto"><h3>How to play</h3><ul>` +
+    `<li>Each week, tap the team you think will win each game.</li>` +
+    `<li>Each pick locks when its game kicks off. Until then you can change it.</li>` +
+    `<li>Every correct pick is a point. The most points wins the week, and the season.</li></ul>` +
+    `<div class="row"><button type="button" class="btn" data-howto="ok">Got it</button><button type="button" class="btn alt" data-help="nfl">How it works</button></div></div>`;
+}
+async function openHelp(section) {
+  await cfpCore().catch(() => {});
+  const sch = K ? (K.SCORING[cfp.s.scoring] || K.SCORING.A) : null;
+  const hidden = lgSettings.hidePicks;
+  openSheet('How it works',
+    `<section id="h-nfl"><h4>NFL Pick'Em</h4>` +
+    `<p><b>Picking.</b> Each week, tap the team you think will win each game. Tap the other team to change your pick. Picks can be made a week or more ahead.</p>` +
+    `<p><b>Locks.</b> Each pick locks when its game kicks off. Until then you can change it as often as you like. A game you don't pick scores nothing.</p>` +
+    `<p><b>Points.</b> Every correct pick is one point. A tied game counts for nobody.</p>` +
+    `<p id="h-rank"><b>Standings.</b> Players are ranked by correct picks for the season. A tie in correct picks goes to +/−: each pick adds the points its team won by, or subtracts the points it lost by. Then Pct, the share of your picks that were right.</p>` +
+    `<p><b>Week winner.</b> Whoever has the most correct picks once every game of the week is final (ties share the win). The trophy case counts weeks won, perfect weeks and the longest run of correct picks.</p>` +
+    `<p><b>Seeing other picks.</b> ${hidden ? "In this league, everyone's picks stay hidden until each game kicks off." : "Everyone's picks show on the Scorecard as soon as they're made."} Tap a name on the Scorecard or Standings to compare their picks with yours.</p>` +
+    `<p><b>Preseason.</b> Preseason picks count only toward their own rankings, not the season.</p></section>` +
+    `<section id="h-cfp"><h4>College Football Playoff bracket</h4>` +
+    `<p><b>Before the bracket.</b> Until the 12 playoff teams are announced on Selection Sunday, the Bracket tab shows what the playoff would look like from that week's rankings.</p>` +
+    `<p><b>Your bracket.</b> Once the teams are announced, pick the winner of all 11 playoff games, from the first round to the national championship. The teams you pick move on in your bracket, so later games show your winners.</p>` +
+    (sch ? `<p><b>Points.</b> ${esc(sch.name)}: ${esc(sch.about)}.</p>` : '') +
+    `<p><b>Tiebreaker.</b> Guess the total points both teams will score in the national championship game. If players tie on points, the one with more points still possible ranks higher, then the closest guess.</p>` +
+    `<p><b>Lock.</b> Every bracket locks at the first playoff kickoff, and nobody sees anyone else's until then.</p></section>` +
+    `<section id="h-phone"><h4>On your phone</h4>` +
+    `<p>Add Pick'Em to your Home Screen to open it like an app and get notifications (on iPhone, in Safari: tap Share, then Add to Home Screen). Tap your name at the top to choose your emails and notifications.</p>` +
+    `<p>Everything updates by itself. To check again, pull down at the top of any page.</p></section>`);
+  const el = section && document.getElementById('h-' + section);
+  if (el) el.scrollIntoView({block: 'start'});
+}
+/** Looking at a week other than this one: say so, with a way back. */
+function renderWeekBanner() {
+  const bar = $('#wkbanner'), now = PERIODS.findIndex(p => `${season}-${p.type}-${p.week}` === live.key);
+  const onTab = mode === 'nfl' && (!$('#picks').classList.contains('hide') || !$('#score').classList.contains('hide'));
+  if (!active() || offseason || now < 0 || PERIODS[now] === period || !onTab) { bar.classList.add('hide'); return; }
+  const past = PERIODS.indexOf(period) < now;
+  bar.innerHTML = `<span>You're looking at <b>${esc(period.label)}</b>${past ? ', an earlier week' : ', a week ahead'}.</span>` +
+    `<button type="button" class="btn alt" data-thisweek="${now}">Back to ${esc(PERIODS[now].label)}</button>`;
+  bar.classList.remove('hide');
+}
+let pushOn = null;                                     // notifications are on for this phone (null: not known yet)
+/** After your first picks: one offer of reminders before picks lock (or, on iPhone Safari, how to make that possible). */
+function remindOffer() {
+  if (!mine(profile) || !auth || seen('remind') || !Object.keys(picks).some(k => k.startsWith(profile + '|'))) return '';
+  const card = (title, text, buttons) => `<div class="howto offer"><h3>${title}</h3><p>${text}</p><div class="row">${buttons}</div></div>`;
+  if (onIOS && !fromHomeScreen())
+    return card('Want a reminder before picks lock?', "On iPhone, reminders need Pick'Em on your Home Screen: tap Share, then Add to Home Screen, then open Pick'Em from there.",
+      '<button type="button" class="btn alt" data-offer="no">Got it</button>');
+  if (!pushSupported() || !vapidKey || pushOn !== false || Notification.permission !== 'default') return '';
+  return card('Want a reminder before picks lock?', "Get a notification if you still have picks to make before kickoff, and when each game you picked ends. You can change this on your Profile.",
+    '<button type="button" class="btn" data-offer="yes">Turn on reminders</button><button type="button" class="btn alt" data-offer="no">No thanks</button>');
+}
+
 // ---------------------------------------------------------------- sheets (the week list, comparing picks)
 let sheetFrom = null;
 function openSheet(title, html) {
@@ -2461,6 +2645,7 @@ function openSheet(title, html) {
 }
 function closeSheet() {
   if ($('#sheet').classList.contains('hide')) return;
+  sheetGame = null;
   $('#sheet').classList.add('hide'); document.body.classList.remove('noscroll');
   if (sheetFrom && sheetFrom.focus) sheetFrom.focus();
 }
@@ -2540,23 +2725,26 @@ $('#games').addEventListener('click', e => {
   const act = e.target.closest('[data-act]');
   if (act) {
     if (act.dataset.act === 'clear') { clearAll(); return; }
+    if (act.dataset.act === 'unskip') { skipped.clear(); renderPicks(); showPicksTop(); return; }
     if (act.dataset.act === 'skip') {
       keepWizardPlace(() => { skipped.add(act.dataset.g); renderPicks(); });
       const cards = document.querySelector('#games .wzteams');      // Skip sits under the stats: show the next teams
       if (cards && cards.getBoundingClientRect().top < 0) showPicksTop();
       return;
     }
-    if (act.dataset.act === 'all') listMode = true; else resetWizard();
-    renderPicks(); showPicksTop(); return;
+    return;
   }
+  const mu = e.target.closest('[data-matchup]');
+  if (mu) { openMatchup(mu.dataset.matchup); return; }
   const dr = e.target.closest('[data-dg]');
   if (dr) { duoSel = dr.dataset.dg; renderPicks(); return; }
   const b = e.target.closest('.team, .wzteam');
   if (!b) return;
+  const had = picks[pk(profile, b.dataset.g)];
   if (isDuo) {
     if (!b.classList.contains('wzteam')) return;          // locked games on the right are just for show
     pick(b.dataset.g, b.dataset.t);
-    if (picks[pk(profile, b.dataset.g)] === b.dataset.t) {
+    if (picks[pk(profile, b.dataset.g)] === b.dataset.t && had !== b.dataset.t) {
       toast('Picked ' + b.dataset.t);
       const open = toPick(), i = games.findIndex(x => x.id === b.dataset.g);
       const next = open.find(x => games.indexOf(x) > i) || open[0];
@@ -2565,21 +2753,44 @@ $('#games').addEventListener('click', e => {
     return;
   }
   const wizard = b.classList.contains('wzteam');
-  if (!wizard && mine(profile)) {                      // an open game in the list: show its matchup, then the other open games
-    const g = games.find(x => x.id === b.dataset.g);
-    if (g && pickable(g) && !picks[pk(profile, g.id)]) {
-      listMode = false; skipped.delete(g.id); wzFirst = g.id;
-      renderPicks(); showPicksTop(); return;
-    }
-  }
-  if (!wizard) { listMode = true; tapped = b.dataset.g; justPicked = b.dataset.g + '|' + b.dataset.t; }   // stay on the list, game where it was
+  if (!wizard) { tapped = b.dataset.g; justPicked = b.dataset.g + '|' + b.dataset.t; }   // the list stays put, game where it was
   if (wizard) keepWizardPlace(() => pick(b.dataset.g, b.dataset.t)); else pick(b.dataset.g, b.dataset.t);
-  if (wizard && picks[pk(profile, b.dataset.g)] === b.dataset.t) toast('Picked ' + b.dataset.t);
+  if (picks[pk(profile, b.dataset.g)] === b.dataset.t && had !== b.dataset.t) toast((had ? 'Changed to ' : 'Picked ') + b.dataset.t);
 });
+$('#howto').addEventListener('click', e => {
+  if (e.target.closest('[data-howto]')) { markSeen('howto'); renderHowto(); return; }
+  const h = e.target.closest('[data-help]'); if (h) openHelp(h.dataset.help);
+});
+$('#offer').addEventListener('click', async e => {
+  const o = e.target.closest('[data-offer]');
+  if (!o) return;
+  markSeen('remind');
+  if (o.dataset.offer === 'yes') { await togglePush(); toast(pushOn ? 'Reminders are on' : 'Notifications were not turned on'); }
+  renderAllSet();
+});
+$('#wkbanner').addEventListener('click', e => { const b = e.target.closest('[data-thisweek]'); if (b) setPeriod(+b.dataset.thisweek, +b.dataset.thisweek > PERIODS.indexOf(period) ? 1 : -1); });
+$('#helpbtn').onclick = () => openHelp(mode === 'cfp' ? 'cfp' : '');
+$('#stnote').addEventListener('click', e => { const h = e.target.closest('[data-help]'); if (h) openHelp(h.dataset.help); });
+$('#viewsw').addEventListener('click', e => {
+  const v = e.target.closest('[data-view]');
+  if (!v || v.dataset.view === picksView) return;
+  picksView = v.dataset.view; setLS('picksView', picksView);
+  resetWizard(); animateList = true; renderPicks(); showPicksTop();
+});
+$('#games').addEventListener('toggle', e => { if (e.target.matches && e.target.matches('details.more')) setLS('moreStats', e.target.open); }, true);
 $('#wkprev').onclick = () => setPeriod(PERIODS.indexOf(period) - 1, -1);
 $('#wkmid').onclick = openWeekList;
 $('#sheet').addEventListener('click', e => {
   if (e.target.closest('[data-close]')) { closeSheet(); return; }
+  const tm = e.target.closest('.wzteam[data-g]');
+  if (tm) {
+    const had = picks[pk(profile, tm.dataset.g)];
+    pick(tm.dataset.g, tm.dataset.t);
+    if (picks[pk(profile, tm.dataset.g)] === tm.dataset.t && had !== tm.dataset.t) { toast((had ? 'Changed to ' : 'Picked ') + tm.dataset.t); closeSheet(); }
+    return;
+  }
+  const hl = e.target.closest('[data-help]');
+  if (hl) { openHelp(hl.dataset.help); return; }
   const j = e.target.closest('[data-jump]');
   if (j) { const i = +j.dataset.jump; closeSheet(); setPeriod(i, i > PERIODS.indexOf(period) ? 1 : -1); return; }
   const c = e.target.closest('[data-cwk]');
@@ -2596,8 +2807,6 @@ $('#sctable').addEventListener('click', e => { const b = e.target.closest('[data
 $('#sttable').addEventListener('click', e => { const b = e.target.closest('[data-cmp]'); if (b) openCompare(b.dataset.cmp, wk()); });
 $('#wknext').onclick = () => setPeriod(PERIODS.indexOf(period) + 1, 1);
 document.querySelectorAll('.ptabs [data-ptab]').forEach(b => b.onclick = () => { if (b.dataset.ptab === 'admin') showTab('admin'); else openProfile(); });
-$('#paddbtn').onclick = () => { if (addProfile($('#padd').value)) $('#padd').value = ''; };
-$('#padd').addEventListener('keydown', e => { if (e.key === 'Enter') $('#paddbtn').click(); });
 $('#elist').addEventListener('change', e => { const i = e.target.closest('[data-email]'); if (i) saveEmail(i); });
 $('#elist').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('[data-email]')) e.target.blur(); });
 $('#testmail').onclick = sendTestEmail;
@@ -2621,12 +2830,37 @@ $('#forgotbtn').onclick = () => { const f = $('#forgot'); f.classList.toggle('hi
 $('#fgbtn').onclick = requestReset;
 $('#fguser').addEventListener('keydown', e => { if (e.key === 'Enter') requestReset(); });
 $('#rpbtn').onclick = finishReset;
-$('#refresh').onclick = () => {
-  const r = $('#refresh'); r.classList.add('spin');
-  if (mode === 'cfp') { loadCfp(true).finally(() => setTimeout(() => r.classList.remove('spin'), 300)); return; }
-  Promise.all([loadGames(false), pull()]).finally(() => setTimeout(() => r.classList.remove('spin'), 300));
-  if (!$('#stand').classList.contains('hide')) loadSeason(true);
-};
+/** Fetches everything on screen again (pull down at the top of the page, or Try again on the banner). */
+function refreshNow() {
+  if (mode === 'cfp') return loadCfp(true);
+  const jobs = [loadGames(false), pull()];
+  if (!$('#stand').classList.contains('hide')) jobs.push(loadSeason(true));
+  if (!$('#live').classList.contains('hide')) jobs.push(loadLive());
+  return Promise.all(jobs);
+}
+$('#netbar').addEventListener('click', e => { if (e.target.closest('[data-retry]')) { $('#netbar').classList.add('busy'); Promise.resolve(refreshNow()).finally(() => $('#netbar').classList.remove('busy')); } });
+// Pull down at the top of the page to refresh
+const ptr = {y0: null, dy: 0, busy: false};
+document.addEventListener('touchstart', e => {
+  ptr.y0 = active() && e.touches.length === 1 && window.scrollY <= 0 && !document.body.classList.contains('noscroll') ? e.touches[0].clientY : null;
+  ptr.dy = 0;
+}, {passive: true});
+document.addEventListener('touchmove', e => {
+  if (ptr.y0 === null || ptr.busy) return;
+  if (window.scrollY > 0) { ptr.y0 = null; return; }
+  ptr.dy = Math.max(0, e.touches[0].clientY - ptr.y0);
+  const el = $('#ptr');
+  el.style.setProperty('--pull', Math.min(ptr.dy, 120) + 'px');
+  el.classList.toggle('on', ptr.dy > 12); el.classList.toggle('ready', ptr.dy > 80);
+  $('#ptrtxt').textContent = ptr.dy > 80 ? 'Let go to refresh' : 'Pull down to refresh';
+}, {passive: true});
+document.addEventListener('touchend', () => {
+  const el = $('#ptr'), go = ptr.y0 !== null && ptr.dy > 80 && !ptr.busy;
+  ptr.y0 = null; ptr.dy = 0;
+  if (!go) { if (!ptr.busy) { el.classList.remove('on', 'ready'); el.style.removeProperty('--pull'); } return; }
+  ptr.busy = true; el.classList.add('busy'); $('#ptrtxt').textContent = 'Refreshing\u2026';
+  Promise.resolve(refreshNow()).catch(() => {}).finally(() => { ptr.busy = false; el.classList.remove('busy', 'on', 'ready'); el.style.removeProperty('--pull'); });
+}, {passive: true});
 document.addEventListener('error', e => { const t = e.target; if (t && t.classList && t.classList.contains('hb')) t.style.visibility = 'hidden'; }, true);   // a team logo that fails to load
 $('#m-nfl').onclick = () => setMode('nfl');
 $('#m-cfp').onclick = () => setMode('cfp');
@@ -2646,6 +2880,24 @@ $('#c-br').onclick = () => setCfpTab('br');
 $('#c-lb').onclick = () => setCfpTab('lb');
 $('#cfpbox').addEventListener('click', e => {
   const t = e.target.closest('[data-cs]'); if (t && !t.disabled) { pickCfp(t.dataset.cs, t.dataset.ct); return; }
+  const hp = e.target.closest('[data-help]'); if (hp) { openHelp(hp.dataset.help); return; }
+  const st = e.target.closest('[data-cfpstart]');
+  if (st) { markSeen('cfpstart' + cfp.season); cfp.sub = st.dataset.cfpstart === 'full' ? 'full' : 'pick'; renderCfp(); scrollToContent(); return; }
+  if (e.target.closest('[data-gobr]')) { cfp.sub = 'pick'; setCfpTab('br'); return; }
+  const rc = e.target.closest('[data-round]');
+  if (rc) {                                            // a round chip: its first game still to pick (or its first game)
+    const r = +rc.dataset.round, sides = K.pickedSides(cfp.br, cfpPicksOf(null)), ks = K.ORDER.filter(k => K.roundOf(k) === r);
+    const k = ks.find(x => sides[x][0] && sides[x][1] && !cfpPicksOf(null)[x]) || ks.find(x => sides[x][0] && sides[x][1]);
+    if (k) { cfp.sub = 'pick'; cfp.focus = k; cfp.back = null; renderCfp(); } else toast('Pick the earlier rounds first');
+    return;
+  }
+  const col = e.target.closest('[data-col]');
+  if (col) { const tree = $('#cfpbox .tree'), c = tree && tree.querySelectorAll('.tcol')[+col.dataset.col]; if (c) tree.scrollTo({left: c.offsetLeft - 16, behavior: 'smooth'}); return; }
+  if (e.target.closest('[data-tbsave]')) {
+    const v = parseInt(($('#cfptb') || {}).value, 10);
+    if (isNaN(v) || v < 0 || v > 250) { toast('Enter a number of points, like 52'); return; }
+    cfp.draft.tb = v; saveCfpSoon(); renderCfp(); scrollToContent(); return;
+  }
   const lv = e.target.closest('[data-clive]'); if (lv) { clive.game = lv.dataset.clive; renderCfp(); if (!isDuo) window.scrollTo(0, 0); loadCfbGame(clive.game); return; }
   if (e.target.closest('[data-cback]')) { clive.game = null; renderCfp(); return; }
   const v = e.target.closest('[data-view]'); if (v) { cfp.who = v.dataset.view; cfp.tab = 'br'; cfp.sub = 'full'; renderCfp(); window.scrollTo(0, 0); return; }
@@ -2689,6 +2941,13 @@ $('#sttitle').addEventListener('change', e => {
 });
 $('#lgbtn').onclick = doLogin;
 $('#lgpass').addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
+$('#lguser').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#lgpass').focus(); } });
+document.addEventListener('click', e => {                 // Show / Hide on a password box
+  const b = e.target.closest('[data-show]'); if (!b) return;
+  const i = document.getElementById(b.dataset.show), show = i.type === 'password';
+  i.type = show ? 'text' : 'password'; b.textContent = show ? 'Hide' : 'Show';
+  b.setAttribute('aria-pressed', String(show)); b.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+});
 $('#acctbtn').onclick = () => {
   if (mode === 'cfp') { setMode('nfl'); openProfile(); return; } if (!$('#prof').classList.contains('hide') || !$('#admin').classList.contains('hide')) showTab(lastTab); else openProfile(); };
 $('#t-live').onclick = () => { liveGame = null; showTab('live'); };
@@ -2705,7 +2964,9 @@ $('#livebox').addEventListener('click', e => {
   if (e.target.closest('[data-back]')) { liveGame = null; renderLive(); }
 });
 $('#pfemailbtn').onclick = saveProfileEmail;
-$('#pfemail').addEventListener('keydown', e => { if (e.key === 'Enter') saveProfileEmail(); });
+$('#pfemail').addEventListener('input', emailEdited);
+$('#pfemail').addEventListener('keydown', e => { if (e.key === 'Enter' && emailEdited()) $('#pfemailpw').focus(); });
+$('#pfemailpw').addEventListener('keydown', e => { if (e.key === 'Enter') saveProfileEmail(); });
 $('#pfpassbtn').onclick = changePassword;
 $('#pushbtn').onclick = togglePush;
 $('#pushtest').onclick = testPush;
@@ -2721,6 +2982,9 @@ if (window.ResizeObserver) new ResizeObserver(measureHeader).observe($('.top'));
 addEventListener('orientationchange', () => setTimeout(checkDuo, 200));
 document.querySelectorAll('#pfprefs [data-pref]').forEach(b => b.addEventListener('change', () => savePref(b)));
 $('#nubtn').onclick = createLogin;
+$('#nugen').onclick = () => { $('#nupass').value = newPassword(); };
+$('#nucopy').onclick = copyLoginMessage;
+$('#nuuser').addEventListener('input', () => $('#nudone').classList.add('hide'));
 $('#dbsel').addEventListener('change', e => { if (e.target.value !== league) { showTab('picks'); enterLeague(e.target.value); } });
 $('#nalogout').onclick = manualLogout;
 $('#nacheck').onclick = async () => {
