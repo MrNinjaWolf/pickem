@@ -10,6 +10,8 @@
 import nodemailer from 'nodemailer';
 import {vapidKeys, pushTo} from './push.mjs';
 import {bracketFrom, leaderboard, cfpSeason, ORDER, ROUND_NAMES, SCORING} from '../../../phone-app/cfp-core.js';
+import {ESPN_NFL, periodsFrom, periodOrder as order, parseGame, winner, computeStandings} from '../../../phone-app/pickem-core.js';
+export {periodsFrom};
 
 const E = k => (process.env[k] || '').trim();
 export const DOMAIN = '@pickem.app', ADMIN = 'dakota', MAILER = 'mailer';
@@ -21,34 +23,11 @@ export const missingSettings = () => REQUIRED.filter(k => !E(k));
 export const missingDbSettings = () => DB_REQUIRED.filter(k => !E(k));
 
 // Overrides used only by tests: ESPN_BASE, PICKEM_AUTH_BASE, PICKEM_DB_NS, SMTP_HOST, SMTP_PORT, PICKEM_NOW
-const ESPN = () => E('ESPN_BASE') || 'https://site.api.espn.com/apis/site/v2/sports/football/nfl';
+const ESPN = () => E('ESPN_BASE') || ESPN_NFL;
 const CFB = () => E('ESPN_CFB_BASE') || 'https://site.api.espn.com/apis/site/v2/sports/football/college-football';
 const AUTH = () => E('PICKEM_AUTH_BASE') || 'https://identitytoolkit.googleapis.com';
 const now = () => E('PICKEM_NOW') ? Date.parse(E('PICKEM_NOW')) : Date.now();
 export const appUrl = () => E('APP_URL') || E('URL') || 'https://dak-nfl.netlify.app';
-
-// The weeks of a season, in order, from ESPN's own calendar (it changes: the 2026 season dropped the
-// Pro Bowl week, so the Super Bowl moved from playoff week 5 to week 4). The Pro Bowl is never picked.
-// Preseason weeks are marked pre: their picks count only toward the preseason rankings, and no
-// emails or notifications go out for them.
-const PLAYOFF_NAMES = {'Divisional Round': 'Divisional', 'Conference Championships': 'Conference Championship'};
-export function periodsFrom(calendar, season) {
-  const out = [];
-  for (const c of calendar || []) {
-    const type = +c.value;
-    if (type < 1 || type > 3) continue;
-    for (const e of c.entries || []) {
-      if (/pro bowl/i.test(e.label || '')) continue;
-      out.push({label: PLAYOFF_NAMES[e.label] || e.label || `Week ${e.value}`, type, week: +e.value, pre: type === 1});
-    }
-  }
-  if (out.some(p => p.type === 2)) return out;
-  return [{label: 'Hall of Fame Weekend', type: 1, week: 1, pre: true}].concat([1, 2, 3].map(n => ({label: 'Preseason Week ' + n, type: 1, week: n + 1, pre: true})),
-    Array.from({length: 18}, (_, i) => ({label: 'Week ' + (i + 1), type: 2, week: i + 1})),
-    [{label: 'Wild Card', type: 3, week: 1}, {label: 'Divisional', type: 3, week: 2},
-     {label: 'Conference Championship', type: 3, week: 3}, {label: 'Super Bowl', type: 3, week: season >= 2026 ? 4 : 5}]);
-}
-const order = p => p.type * 100 + p.week;
 
 // ---------------------------------------------------------------- Firebase
 async function post(url, body) {
@@ -81,17 +60,6 @@ export function database(token) {
 }
 
 // ---------------------------------------------------------------- ESPN
-function parseGame(ev) {
-  const comp = ev.competitions[0], g = {id: String(ev.id), date: ev.date || '', away: {}, home: {}};
-  for (const c of comp.competitors) {
-    const t = c.team || {};
-    g[c.homeAway === 'home' ? 'home' : 'away'] = {abbr: t.abbreviation || '', name: t.displayName || '', score: parseInt(c.score, 10) || 0};
-  }
-  const ty = (ev.status && ev.status.type) || {};
-  g.state = ty.state || 'pre';
-  if (g.state === 'post' && ty.completed === false) g.state = 'pre';   // postponed
-  return g;
-}
 async function espn(query) {
   const r = await fetch(`${ESPN()}/scoreboard?limit=100${query}`);
   if (!r.ok) throw new Error('ESPN HTTP ' + r.status);
@@ -172,27 +140,13 @@ function recipients(d) {
   return out;
 }
 const picksOf = (d, lg, key, name) => ((((d.leagues[lg] || {}).picks || {})[key] || {})[name]) || {};
-const winner = g => g.away.score > g.home.score ? g.away.abbr : g.home.score > g.away.score ? g.home.abbr : 'TIE';
 
-/** Season standings for one database, ranked like the app: most correct picks, then point differential, then Pct. */
+/** Season standings for one database (preseason doesn't count), ranked like the app (pickem-core.js). Rows have p (name), c, l, d. */
 async function seasonTable(d, lg, season, weekGames) {
-  const all = ((d.leagues[lg] || {}).picks) || {};
-  const st = Object.keys(d.leagues[lg].profiles || {}).map(n => ({n, c: 0, l: 0, d: 0}));
-  for (const key of Object.keys(all).filter(k => k.startsWith(season + '-') && k.split('-')[1] !== '1')) {   // preseason doesn't count
-    const games = await weekGames(key);
-    for (const s of st) {
-      const p = (all[key] || {})[s.n] || {};
-      for (const g of games) {
-        if (g.state !== 'post' || !p[g.id]) continue;
-        const w = winner(g); if (w === 'TIE') continue;
-        if (p[g.id] === w) s.c++; else s.l++;
-        const t = g.away.abbr === p[g.id] ? g.away : g.home.abbr === p[g.id] ? g.home : null;
-        if (t) s.d += t.score - (t === g.away ? g.home : g.away).score;
-      }
-    }
-  }
-  const pct = s => s.c + s.l ? s.c / (s.c + s.l) : -1;
-  return st.filter(s => s.c + s.l).sort((a, b) => b.c - a.c || b.d - a.d || pct(b) - pct(a) || a.n.localeCompare(b.n));
+  const all = ((d.leagues[lg] || {}).picks) || {}, weeks = Object.keys(all).filter(k => k.startsWith(season + '-') && k.split('-')[1] !== '1');
+  const byWeek = new Map(await Promise.all(weeks.map(async k => [k, await weekGames(k)])));
+  const {st} = computeStandings(Object.keys(d.leagues[lg].profiles || {}), weeks, k => byWeek.get(k), (n, k, id) => ((all[k] || {})[n] || {})[id]);
+  return st.filter(s => s.c + s.l);
 }
 const ordinal = n => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
 const fmtDiff = s => (s.d > 0 ? '+' : '') + s.d;
@@ -205,9 +159,9 @@ function doneEmail(d, r, w, next, tables = {}) {
     const me = tally(name), all = Object.keys(d.leagues[lg].profiles || {}).map(n => ({n, ...tally(n)}));
     const best = Math.max(0, ...all.map(x => x.c)), top = all.filter(x => x.c === best && best > 0).map(x => esc(x.n));
     lines.push(`<b>${esc(lg)}</b>: you went <b>${me.c}-${me.l}</b>.${top.length ? ` Week winner: <b>${top.join(', ')}</b> (${best} correct).` : ''}`);
-    const table = tables[lg] || [], at = table.findIndex(x => x.n === name);
+    const table = tables[lg] || [], at = table.findIndex(x => x.p === name);
     if (table.length) lines.push(`Season standings${at >= 0 ? ` \u2014 you're <b>${ordinal(at + 1)}</b> of ${table.length}` : ''}: ` +
-      table.slice(0, 5).map((x, i) => `${i + 1}. ${x.n === name ? '<b>' : ''}${esc(x.n)} ${x.c}-${x.l} (${fmtDiff(x)})${x.n === name ? '</b>' : ''}`).join(' \u2022 '));
+      table.slice(0, 5).map((x, i) => `${i + 1}. ${x.p === name ? '<b>' : ''}${esc(x.p)} ${x.c}-${x.l} (${fmtDiff(x)})${x.p === name ? '</b>' : ''}`).join(' \u2022 '));
   }
   if (next && next.games.length) {
     const first = Math.min(...next.games.map(g => Date.parse(g.date)));

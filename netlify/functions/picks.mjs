@@ -4,6 +4,7 @@
 // for games that haven't kicked off left out. Those games are listed under "hidden" (ids only, no teams), so
 // the Scorecard can still show who has picked.
 import {ADMIN, DOMAIN, whoIs, signInMailer, database, missingDbSettings, fillKickoffs} from './lib/pickem.mjs';
+import {revealPicks} from '../../phone-app/pickem-core.js';
 
 const reply = (body, status = 200) => new Response(JSON.stringify(body), {status, headers: {'content-type': 'application/json', 'cache-control': 'no-store'}});
 const enc = encodeURIComponent;
@@ -25,18 +26,7 @@ export default async req => {
     if (tag !== true && user !== ADMIN) return reply({error: "You don't have access to that database."}, 403);
     const k = kick || {};
     await fillKickoffs(q, k, picks, m => console.log('picks:', m));
-    const t = Date.now(), out = {}, hidden = {};
-    const started = (w, g) => typeof (k[w] || {})[g] === 'number' && k[w][g] <= t;
-    for (const [w, byP] of Object.entries(picks || {})) {
-      for (const [p, byG] of Object.entries(byP || {})) {
-        const own = p.toLowerCase() === user;              // your own picks always come back
-        for (const [g, ab] of Object.entries(byG || {})) {
-          if (own || started(w, g)) ((out[w] = out[w] || {})[p] = out[w][p] || {})[g] = ab;
-          else ((hidden[w] = hidden[w] || {})[p] = hidden[w][p] || []).push(g);
-        }
-      }
-    }
-    return reply({picks: out, hidden});
+    return reply(revealPicks(picks, k, user, Date.now()));      // your own picks, and others' once each game kicks off
   } catch (e) {
     console.log('picks: ' + e.message);
     return reply({error: "Couldn't load the picks right now."}, 500);
