@@ -18,7 +18,7 @@
 <header class="top">
   <div class="toprow">
     <div class="brand"><span class="ball">&#127944;</span><span id="brandtxt">Pick<b>'Em</b></span>
-      <div class="lsw hide" id="lsw" role="tablist" aria-label="League"><button id="m-nfl" class="on" type="button">NFL</button><button id="m-cfp" type="button">CFP</button></div></div>
+      <div class="lsw hide" id="lsw" role="tablist" aria-label="League"><button id="m-nfl" class="on" type="button" role="tab" aria-selected="true">NFL</button><button id="m-cfp" type="button" role="tab" aria-selected="false">CFP</button></div></div>
     <div class="hr hide" id="hdrright">
       <button id="acctbtn" class="me" type="button" aria-label="Account">
         <span id="syncbtn" class="sync"><span class="sr"></span></span>
@@ -29,22 +29,22 @@
   <div id="appnav" class="hide">
     <div class="weeknav" id="weeknav">
       <button id="wkprev" class="iconbtn" type="button" aria-label="Previous week">&#8249;</button>
-      <div class="wkmid" id="wkmid"><div id="wklabel"></div><div id="wkdates"></div></div>
+      <button type="button" class="wkmid" id="wkmid" aria-label="Choose a week" aria-haspopup="dialog"><span id="wklabel"></span><span id="wkdates"></span></button>
       <button id="wknext" class="iconbtn" type="button" aria-label="Next week">&#8250;</button>
     </div>
     <div class="tabs" id="tabs" role="tablist">
       <span class="tabind" id="tabind"></span>
-      <button id="t-live" type="button">Live</button>
-      <button id="t-picks" class="on" type="button">Picks</button>
-      <button id="t-score" type="button">Scorecard</button>
-      <button id="t-stand" type="button">Standings</button>
+      <button id="t-live" type="button" role="tab" aria-selected="false">Live</button>
+      <button id="t-picks" class="on" type="button" role="tab" aria-selected="true">Picks<span class="cnt hide" id="pickcnt" aria-hidden="true"></span></button>
+      <button id="t-score" type="button" role="tab" aria-selected="false">Scorecard</button>
+      <button id="t-stand" type="button" role="tab" aria-selected="false">Standings</button>
     </div>
     <div class="tabs hide" id="cfptabs" role="tablist" style="--n:4">
       <span class="tabind" id="cfpind"></span>
-      <button id="c-live" type="button">Live</button>
-      <button id="c-top" class="on" type="button">Top 25</button>
-      <button id="c-br" type="button">Bracket</button>
-      <button id="c-lb" type="button">Leaderboard</button>
+      <button id="c-live" type="button" role="tab" aria-selected="false">Live</button>
+      <button id="c-top" class="on" type="button" role="tab" aria-selected="true">Top 25</button>
+      <button id="c-br" type="button" role="tab" aria-selected="false">Bracket</button>
+      <button id="c-lb" type="button" role="tab" aria-selected="false">Leaderboard</button>
     </div>
   </div>
 </header>
@@ -99,6 +99,8 @@
     <input id="neemail" type="email" inputmode="email" autocomplete="email" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
     <div class="err" id="neerr"></div>
     <button class="btn" id="nebtn" type="button" style="width:100%;margin-top:6px">Save and continue</button>
+    <button class="btn alt" id="neskip" type="button" style="width:100%;margin-top:8px">Skip for now</button>
+    <p class="muted" style="margin:8px 0 0;font-size:12px;text-align:center">You can add it later on your Profile page.</p>
     <div style="text-align:center;margin-top:12px"><button class="linkbtn" id="nelogout" type="button">Log out</button></div>
   </div>
 </section>
@@ -108,6 +110,7 @@
   <main>
     <section id="picks" class="view">
       <div id="pnote" class="pnote hide"></div>
+      <div id="lockbar" class="lockbar hide"></div>
       <div id="summary"></div>
       <div id="games"></div>
     </section>
@@ -115,12 +118,13 @@
       <div id="sctitle"></div>
       <div id="leader"></div>
       <div id="scnote"></div>
-      <div class="tw"><table id="sctable"></table></div>
+      <div class="tw sc"><table id="sctable"></table></div>
     </section>
     <section id="stand" class="view hide">
       <div id="sttitle"></div>
       <div id="stnote"></div>
       <div class="tw"><table id="sttable"></table></div>
+      <div id="race"></div>
       <div id="preseason"></div>
       <div id="trophies"></div>
       <div id="mystats"></div>
@@ -283,7 +287,14 @@
   </main>
 </div>
 
-<div id="toast"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="sheet" class="sheet hide" role="dialog" aria-modal="true" aria-labelledby="sheettitle">
+  <div class="sheetbg" data-close></div>
+  <div class="sheetbox">
+    <div class="sheethead"><h3 id="sheettitle"></h3><button type="button" class="iconbtn sheetx" data-close aria-label="Close">&times;</button></div>
+    <div id="sheetbody"></div>
+  </div>
+</div>
 
 <script type="module" src="app.js"></script>
 </body>

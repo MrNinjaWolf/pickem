@@ -4,6 +4,15 @@ A web app for weekly NFL picks, plus a College Football Playoff page. Netlify pu
 `phone-app` folder (see `netlify.toml`). Logins and picks are stored in Firebase. Files outside
 `phone-app` never go on the website.
 
+## Where things are
+
+- `phone-app/index.html` (the page), `app.css` and `app.js` (the app, loaded as a module). There's no build step.
+- `phone-app/pickem-core.js`: the logic the app and the server share, so they always agree (the weeks of a
+  season, reading ESPN's games, standings and their ranking, which picks to show while picks are hidden).
+- `phone-app/cfp-core.js`: the College Football Playoff bracket, also shared with the server.
+- `netlify/functions/`: the server side (emails, notifications, admin tools, `/api/picks`, `/api/config`).
+- `database.rules.json`: the database's security rules. `tests/`: the tests (see Tests below).
+
 ## How access works
 
 - **Logins:** usernames become Firebase accounts named `<username>@pickem.app`.
@@ -12,9 +21,12 @@ A web app for weekly NFL picks, plus a College Football Playoff page. Netlify pu
 - **Players:** a name on a league's list belongs to the login with the same name (capitals
   don't matter). Each person can only make picks for their own name, and the database rules
   enforce this.
-- **Administrator:** `dakota` opens the **Admin** page by tapping their name at the top right, then
-  **Admin** (Profile | Admin). To change the administrator, edit `ADMIN` in `phone-app/index.html`
-  and `netlify/functions/lib/pickem.mjs`, and the `dakota@pickem.app` entries in `database.rules.json`.
+- **Administrator:** opens the **Admin** page by tapping their name at the top right, then **Admin**
+  (Profile | Admin). Administrators carry a mark on their Firebase login, which the database rules and the
+  server check. The first administrator is `PICKEM_ADMIN` in Netlify (`dakota` unless set); installing the
+  database rules from the Admin page gives that login the mark. To add another administrator, set
+  `PICKEM_ADMIN` to their username, redeploy, and install the rules again (the earlier administrator keeps
+  their mark).
 - The app reads the Firebase database URL and Web API key from Netlify (`PICKEM_DB_URL`,
   `PICKEM_API_KEY`, through `/api/config`), so the login screen only asks for a username and password.
 
@@ -32,7 +44,21 @@ phone, tablet and computer. On the Duo:
 - **Profile and Admin:** settings in two columns.
 
 **Profile > Layout** can force the Duo or the standard layout, and shows the screen size the app
-sees (useful if a future model needs the numbers adjusted in `duoScreen()` in `phone-app/index.html`).
+sees (useful if a future model needs the numbers adjusted in `duoScreen()` in `phone-app/app.js`).
+
+## On the phone
+
+- **Picks** shows how many picks you have left and when the next one locks; the Picks tab and the Home Screen
+  icon show the count too (the icon where the phone supports it).
+- **Weeks:** tap the week's name for the whole season, or swipe sideways on Picks or the Scorecard.
+- **Scorecard:** one compact column per player, with the names pinned at the top while it scrolls.
+- **Standings:** arrows show who moved since before the latest week, and the **Season race** chart adds up
+  everyone's correct picks week by week (tap it for each player's total). Tap a player's name (here or on the
+  Scorecard) to compare their picks with yours: how often you agree, and who was right when you didn't.
+- Picks arrive live: the app keeps a connection open to the database while it's on screen, so a pick shows
+  up on everyone's phone as soon as it's made (with pick privacy on, it checks every 30 seconds instead).
+- The header scrolls away to just the tabs. A player without an email can tap **Skip for now** (they're asked
+  again after 30 days, and can add one on their Profile page).
 
 ## Database rules
 
@@ -93,7 +119,7 @@ page shows each run.
 - **Forgot password?** on the login screen emails a one-hour reset link to the player's saved address.
   The player always sees the same reply, but **Activity** on the Admin page (and the `reset-request`
   log under *Netlify > Logs > Functions*) says what happened.
-- On the Admin page, the key button next to a player lets `dakota` set a new password for them.
+- On the Admin page, the key button next to a player lets the administrator set a new password for them.
 
 Both need `FIREBASE_SERVICE_ACCOUNT`: in Firebase, *Project settings > Service accounts > Generate new
 private key*, then paste **all** of the downloaded file's text into a Netlify environment variable
@@ -149,3 +175,11 @@ The bracket logic is in `phone-app/cfp-core.js`, shared by the app and the email
 - **Activity:** admin changes, password resets and manual sends from the last 6 months.
 - The scheduled job tidies up once a day: records for weeks over 60 days old, used or expired
   reset links, and activity older than 6 months.
+
+## Tests
+
+- `npm test`: unit tests for the shared logic (standings, weeks, hidden picks), the CFP bracket and the reminder
+  timing. Needs only Node (`npm ci` first).
+- `npm run test:rules`: the database rules, against Firebase's database emulator (needs Java, and
+  `firebase-tools`, `@firebase/rules-unit-testing` and `firebase` installed with `npm install --no-save`).
+- Both run on GitHub for every pull request and for `main` (`.github/workflows/tests.yml`).
