@@ -47,6 +47,8 @@ export function teamLogo(url, size = 160) {
   const m = /^https:\/\/a\.espncdn\.com\/i\/teamlogos\/([a-z]+)\/500(?:-dark)?\/((?:scoreboard\/)?[\w-]+\.png)$/i.exec(url || '');
   return m ? `https://a.espncdn.com/combiner/i?img=/i/teamlogos/${m[1]}/500-dark/${m[2]}&w=${size}&h=${size}` : (url || '');
 }
+/** The same logo in ESPN's regular version (made for light backgrounds), for logos shown on a white circle. */
+export const lightLogo = url => (url || '').replace('/500-dark/', '/500/');
 const bright = hex => { const n = parseInt(hex.slice(1), 16); return 0.299 * (n >> 16) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255); };
 const hexOf = v => /^#?[0-9a-f]{6}$/i.test(v || '') ? '#' + String(v).replace('#', '').toLowerCase() : null;
 /** A team's color that shows up on the dark screens: a near-black color gives way to the team's other color

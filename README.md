@@ -94,7 +94,8 @@ sees (useful if a future model needs the numbers adjusted in `duoScreen()` in `p
     to refresh; tables that scroll sideways fade at the edge; a short opening screen shows while the app starts.
   - Phones set to **Reduce Motion** get fades instead of movement, and no confetti.
 - **Logos and colors:** team logos are ESPN's versions made for dark backgrounds, resized by ESPN's image
-  service (much smaller downloads); if a team has none, the regular logo is used. Near-black team colors (Pittsburgh,
+  service (much smaller downloads); if a team has none, the regular logo is used. The Scorecard shows each pick's
+  logo on a white circle, so it uses the regular logo there. Near-black team colors (Pittsburgh,
   Houston, Las Vegas) give way to the team's other color, and dark navies are lightened, so they show up.
 
 ## Database rules

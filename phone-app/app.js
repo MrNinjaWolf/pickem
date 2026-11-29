@@ -1,6 +1,6 @@
 // NFL Pick'Em web app. Loaded by index.html as a module; the logic shared with the email job is in pickem-core.js.
 import {ESPN_NFL, periodsFrom, periodOrder as order, weekOrder, isPreKey as isPre, weekLabel, parseGame, winner, byDate, weekIsFinal,
-  computeStandings as standingsOf, ranks, fmtPct, fmtDiff, fmtScore, readRanking, RANK_DEFAULT, teamLogo} from './pickem-core.js';
+  computeStandings as standingsOf, ranks, fmtPct, fmtDiff, fmtScore, readRanking, RANK_DEFAULT, teamLogo, lightLogo} from './pickem-core.js';
 import {reduced, replay, confetti, countUp, flip} from './fx.js';
 const $ = s => document.querySelector(s);
 const ESPN = ESPN_NFL + '/scoreboard';
@@ -1361,7 +1361,7 @@ function pickCell(g, ab, o) {
   const res = o === 'W' ? '<span class="res">\u2713</span>' : o === 'L' ? '<span class="res">\u2717</span>' : o === 'T' ? '<span class="res">=</span>' : '';
   const say = {W: ', right', L: ', wrong', T: ', a tie'}[o] || '';
   return `<td class="pk${o === 'W' ? ' ok' : o === 'L' ? ' bad' : ''}${o && landing.has(g.id) ? ' land' : ''}" style="--c:${esc(t.color)};--fg:${contrast(t.color)}">` +
-    `<span class="in">${t.logo ? `<img src="${esc(t.logo)}" alt="" loading="lazy">` : `<b>${esc(ab)}</b>`}${res}</span><span class="sr">${esc(ab + say)}</span></td>`;
+    `<span class="in">${t.logo ? `<img src="${esc(lightLogo(t.logo))}" alt="" loading="lazy">` : `<b>${esc(ab)}</b>`}${res}</span><span class="sr">${esc(ab + say)}</span></td>`;
 }
 function renderNote() {
   const t = offseason ? "<b>Offseason.</b> The new season starts in September. Here's how last season ended."
