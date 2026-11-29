@@ -77,6 +77,27 @@ test('pick privacy: only the administrator changes it, and it stops players read
   await assertSucceeds(read(as.alex, 'leagues/family/picks'));
 });
 
+test('how standings rank players: only the administrator changes it, with known choices only', async () => {
+  const set = 'leagues/family/settings';
+  await assertSucceeds(write(as.admin, set + '/rank', {mode: 'fill', fill: 'low'}));
+  await assertSucceeds(write(as.admin, set + '/rank', {mode: 'pct', min: 3}));
+  await assertSucceeds(write(as.admin, set + '/rank', {mode: 'drop', drop: 2}));
+  await assertSucceeds(write(as.admin, set + '/rank', {mode: 'total'}));
+  await assertFails(write(as.admin, set + '/rank', {mode: 'most'}));
+  await assertFails(write(as.admin, set + '/rank', {mode: 'drop', drop: 0}));
+  await assertFails(write(as.admin, set + '/rank', {mode: 'fill', fill: 'high'}));
+  await assertFails(write(as.admin, set + '/rank', {mode: 'pct', other: 1}));
+  await assertFails(write(as.admin, set + '/rank', {min: 3}));
+  await assertFails(write(as.alex, set + '/rank', {mode: 'total'}));
+  await assertSucceeds(write(as.admin, set + '/start/Sam', '2026-2-5'));            // the week a player joined
+  await assertSucceeds(write(as.admin, set + '/start/Sam', '2026-2-12'));
+  await assertFails(write(as.admin, set + '/start/Sam', 'Week 5'));
+  await assertFails(write(as.admin, set + '/start/Sam', '2026-1-2'));               // not a preseason week
+  await assertFails(write(as.alex, set + '/start/Alex', '2026-2-1'));
+  await assertSucceeds(as.admin.ref(set + '/start/Sam').remove());
+  await assertSucceeds(read(as.alex, set));
+});
+
 test('emails: your own only; the administrator and the mailer read all', async () => {
   await assertSucceeds(read(as.alex, 'emails/alex'));
   await assertFails(read(as.alex, 'emails/sam'));

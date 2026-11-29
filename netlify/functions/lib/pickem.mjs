@@ -10,7 +10,7 @@
 import nodemailer from 'nodemailer';
 import {vapidKeys, pushTo} from './push.mjs';
 import {bracketFrom, leaderboard, cfpSeason, ORDER, ROUND_NAMES, SCORING} from '../../../phone-app/cfp-core.js';
-import {ESPN_NFL, periodsFrom, periodOrder as order, parseGame, winner, computeStandings} from '../../../phone-app/pickem-core.js';
+import {ESPN_NFL, periodsFrom, periodOrder as order, parseGame, winner, computeStandings, weekOrder, readRanking, ranks, fmtScore, rankBy} from '../../../phone-app/pickem-core.js';
 export {periodsFrom};
 
 const E = k => (process.env[k] || '').trim();
@@ -168,15 +168,22 @@ function recipients(d) {
 }
 const picksOf = (d, lg, key, name) => ((((d.leagues[lg] || {}).picks || {})[key] || {})[name]) || {};
 
-/** Season standings for one database (preseason doesn't count), ranked like the app (pickem-core.js). Rows have p (name), c, l, d. */
+/** Season standings for one database (preseason doesn't count), ranked the way the league chose (pickem-core.js), like
+ *  the app. Returns rows (the ranked players, each with p, c, l, d, score), their rank numbers, and the ranking. */
 async function seasonTable(d, lg, season, weekGames) {
-  const all = ((d.leagues[lg] || {}).picks) || {}, weeks = Object.keys(all).filter(k => k.startsWith(season + '-') && k.split('-')[1] !== '1');
+  const db = d.leagues[lg] || {}, all = db.picks || {}, weeks = Object.keys(all).filter(k => k.startsWith(season + '-') && k.split('-')[1] !== '1');
+  weeks.sort((a, b) => weekOrder(a) - weekOrder(b));
   const byWeek = new Map(await Promise.all(weeks.map(async k => [k, await weekGames(k)])));
-  const {st} = computeStandings(Object.keys(d.leagues[lg].profiles || {}), weeks, k => byWeek.get(k), (n, k, id) => ((all[k] || {})[n] || {})[id]);
-  return st.filter(s => s.c + s.l);
+  const rk = readRanking(db.settings);
+  const {st} = computeStandings(Object.keys(db.profiles || {}), weeks, k => byWeek.get(k), (n, k, id) => ((all[k] || {})[n] || {})[id], rk);
+  const rows = st.filter(s => s.ranked && s.c + s.l);
+  return {rows, rank: ranks(rows), rk};
 }
 const ordinal = n => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
 const fmtDiff = s => (s.d > 0 ? '+' : '') + s.d;
+/** One player's place in the email: "Alex .641 (82 of 128)", "Alex 122 (82-46)" or, ranked by correct picks, "Alex 82-46 (+35)". */
+const tableEntry = (x, rk) => rk.mode === 'pct' ? `${esc(x.p)} ${fmtScore(x, 'pct')} (${x.cnt} of ${x.of})`
+  : rk.mode === 'total' ? `${esc(x.p)} ${x.c}-${x.l} (${fmtDiff(x)})` : `${esc(x.p)} ${x.score} (${x.c}-${x.l})`;
 
 function doneEmail(d, r, w, next, tables = {}) {
   const lines = [];
@@ -186,9 +193,9 @@ function doneEmail(d, r, w, next, tables = {}) {
     const me = tally(name), all = Object.keys(d.leagues[lg].profiles || {}).map(n => ({n, ...tally(n)}));
     const best = Math.max(0, ...all.map(x => x.c)), top = all.filter(x => x.c === best && best > 0).map(x => esc(x.n));
     lines.push(`<b>${esc(lg)}</b>: you went <b>${me.c}-${me.l}</b>.${top.length ? ` Week winner: <b>${top.join(', ')}</b> (${best} correct).` : ''}`);
-    const table = tables[lg] || [], at = table.findIndex(x => x.p === name);
-    if (table.length) lines.push(`Season standings${at >= 0 ? ` \u2014 you're <b>${ordinal(at + 1)}</b> of ${table.length}` : ''}: ` +
-      table.slice(0, 5).map((x, i) => `${i + 1}. ${x.p === name ? '<b>' : ''}${esc(x.p)} ${x.c}-${x.l} (${fmtDiff(x)})${x.p === name ? '</b>' : ''}`).join(' \u2022 '));
+    const {rows = [], rank = [], rk} = tables[lg] || {}, at = rows.findIndex(x => x.p === name);
+    if (rows.length) lines.push(`Season standings by ${esc(rankBy(rk))}${at >= 0 ? ` \u2014 you're <b>${rank[at] === rank[at + 1] || rank[at] === rank[at - 1] ? 'tied ' : ''}${ordinal(rank[at])}</b> of ${rows.length}` : ''}: ` +
+      rows.slice(0, 5).map((x, i) => `${rank[i]}. ${x.p === name ? '<b>' : ''}${tableEntry(x, rk)}${x.p === name ? '</b>' : ''}`).join(' \u2022 '));
   }
   if (next && next.games.length) {
     const first = Math.min(...next.games.map(g => Date.parse(g.date)));
@@ -317,14 +324,14 @@ export async function fillKickoffs(q, kick, picks, log = () => {}) {
   }));
 }
 
-/** Each database's player list and, for one season, its picks (older seasons aren't needed, so they're not downloaded). */
+/** Each database's player list, settings (how it ranks) and, for one season, its picks (older seasons aren't needed, so they're not downloaded). */
 async function loadLeagues(q, season) {
   const names = Object.keys((await q('GET', '/leagues', undefined, {shallow: true}).catch(() => null)) || {}), out = {};
   await Promise.all(names.map(async lg => {
     const base = `/leagues/${encodeURIComponent(lg)}`;
-    const [profiles, picks] = await Promise.all([q('GET', base + '/profiles').catch(() => null),
+    const [profiles, settings, picks] = await Promise.all([q('GET', base + '/profiles').catch(() => null), q('GET', base + '/settings').catch(() => null),
       season ? q('GET', base + '/picks', undefined, {orderBy: '"$key"', startAt: `"${season}-"`, endAt: `"${season}-~"`}).catch(() => null) : null]);
-    out[lg] = {profiles: profiles || {}, picks: picks || {}};
+    out[lg] = {profiles: profiles || {}, picks: picks || {}, settings: settings || {}};
   }));
   return out;
 }

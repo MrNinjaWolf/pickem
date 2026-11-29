@@ -1,7 +1,8 @@
 // The logic shared by the app and the server: phone-app/pickem-core.js
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {periodsFrom, periodOrder, weekOrder, weekLabel, parseGame, winner, computeStandings, ranks, fmtPct, fmtDiff, revealPicks} from '../phone-app/pickem-core.js';
+import {periodsFrom, periodOrder, weekOrder, weekLabel, parseGame, winner, computeStandings, ranks, fmtPct, fmtDiff, fmtScore, rankBy, readRanking,
+  revealPicks} from '../phone-app/pickem-core.js';
 import {nflEvent} from './helpers.mjs';
 
 test('the weeks come from ESPN\'s calendar, without the Pro Bowl', () => {
@@ -47,18 +48,23 @@ test('reading ESPN games: winners, ties, and postponed games', () => {
 /** Standings over one finished week: KC beat BUF 24-20, DAL beat NYG 30-10, SF and SEA tied, NYJ beat MIA 13-3. */
 const week = [nflEvent('1', 'KC', 24, 'BUF', 20), nflEvent('2', 'NYG', 10, 'DAL', 30), nflEvent('3', 'SF', 17, 'SEA', 17),
   nflEvent('4', 'MIA', 3, 'NYJ', 13)].map(parseGame);
-const standingsFor = picks => computeStandings(Object.keys(picks), ['2026-2-1'], () => week, (p, k, id) => picks[p][id]);
+const standingsFor = (picks, ranking) => computeStandings(Object.keys(picks), ['2026-2-1'], () => week, (p, k, id) => picks[p][id], ranking);
 
-test('standings rank by correct picks first, so skipping games does not help', () => {
+test('skipping games does not help, ranked by correct picks or by Pct', () => {
   // Sam picks only the easiest game (1-0); Jo picks every decided game and goes 2-1
-  const {st} = standingsFor({Sam: {2: 'DAL'}, Jo: {1: 'KC', 2: 'DAL', 4: 'MIA'}, Al: {1: 'KC', 2: 'DAL', 4: 'NYJ'}});
-  assert.deepEqual(st.map(s => s.p), ['Al', 'Jo', 'Sam']);
-  assert.deepEqual(st.map(s => [s.c, s.l]), [[3, 0], [2, 1], [1, 0]]);
+  const picks = {Sam: {2: 'DAL'}, Jo: {1: 'KC', 2: 'DAL', 4: 'MIA'}, Al: {1: 'KC', 2: 'DAL', 4: 'NYJ'}};
+  for (const mode of ['total', 'pct']) {
+    const {st} = standingsFor(picks, {mode});
+    assert.deepEqual(st.map(s => s.p), ['Al', 'Jo', 'Sam'], mode);
+    assert.deepEqual(st.map(s => [s.c, s.l]), [[3, 0], [2, 1], [1, 0]]);
+  }
+  const {st} = standingsFor(picks);                                 // Pct since joining is the default
+  assert.deepEqual(st.map(s => fmtScore(s, 'pct')), ['1.000', '.667', '.333'], 'a skipped game counts as a miss');
 });
 
 test('ties in correct picks go to +/-, then Pct; a tied game counts for nobody', () => {
   // both 1 correct: Jo's win was by 20 (DAL), Sam's by 4 (KC)
-  const {st} = standingsFor({Sam: {1: 'KC', 3: 'SF'}, Jo: {2: 'DAL', 3: 'SEA'}});
+  const {st} = standingsFor({Sam: {1: 'KC', 3: 'SF'}, Jo: {2: 'DAL', 3: 'SEA'}}, {mode: 'total'});
   assert.deepEqual(st.map(s => s.p), ['Jo', 'Sam']);
   assert.deepEqual(st.map(s => s.d), [20, 4]);
   assert.equal(st[0].l, 0, 'the tie is neither right nor wrong');
@@ -82,6 +88,83 @@ test('a week still being played counts its finished games but no week winner', (
   assert.equal(st[0].c, 1);
   assert.equal(finals, 0);
   assert.deepEqual(winners, []);
+});
+
+// ---- a late joiner: four finished weeks, each with KC beating BUF 24-20 and DAL beating NYG 30-10.
+// Alex, Sam and Kim play from Week 1 (Kim skips a game in Week 1 and forgets Week 3); Jordan joins in Week 3.
+const W4 = ['2026-2-1', '2026-2-2', '2026-2-3', '2026-2-4'];
+const late = {
+  Alex: [['KC', 'DAL'], ['KC', 'NYG'], ['BUF', 'NYG'], ['KC', 'DAL']],      // 2, 1, 0, 2 right
+  Sam: [['KC', 'DAL'], ['KC', 'DAL'], ['KC', 'NYG'], ['BUF', 'DAL']],       // 2, 2, 1, 1
+  Kim: [['KC', null], ['KC', 'DAL'], [null, null], ['KC', 'DAL']],          // 1, 2, -, 2
+  Jordan: [[null, null], [null, null], ['KC', 'DAL'], ['KC', 'DAL']]};      // -, -, 2, 2
+const lateGames = key => { const w = +key.split('-')[2]; return [nflEvent(w + '1', 'KC', 24, 'BUF', 20), nflEvent(w + '2', 'NYG', 10, 'DAL', 30)].map(parseGame); };
+const latePick = (p, key, id) => (late[p][+key.split('-')[2] - 1] || [])[+id.slice(-1) - 1] || undefined;
+const lateFor = (ranking, weeks = W4) => computeStandings(Object.keys(late), weeks, lateGames, latePick, ranking);
+
+test('Pct since joining: weeks before a player joined don\'t count, skipped games and forgotten weeks do', () => {
+  const {st, need} = lateFor({mode: 'pct', min: 2});
+  assert.equal(need, 2);
+  assert.deepEqual(st.map(s => [s.p, s.cnt, s.of, fmtScore(s, 'pct')]),
+    [['Jordan', 4, 4, '1.000'], ['Sam', 6, 8, '.750'], ['Kim', 5, 8, '.625'], ['Alex', 5, 8, '.625']]);
+  assert.ok(st[2].tb > st[3].tb, 'Kim and Alex tie on Pct; Kim\'s picks won by more');
+  const jordan = st[0];
+  assert.equal(jordan.join, '2026-2-3');
+  assert.deepEqual(jordan.tag.slice(0, 2), ['out', 'out']);
+  assert.deepEqual(jordan.wk, [null, null, 2, 2]);
+  assert.deepEqual(st.find(s => s.p === 'Kim').wk, [1, 2, 0, 2], 'the forgotten week counts as 0 of 2');
+  assert.deepEqual(ranks(st), [1, 2, 3, 4]);
+});
+
+test('Pct since joining: a player needs enough weeks to be ranked, and the administrator can set the week they joined', () => {
+  let {st, need} = lateFor({mode: 'pct', min: 3});
+  assert.equal(need, 3);
+  assert.equal(st.at(-1).p, 'Jordan');
+  assert.equal(st.at(-1).ranked, false);
+  assert.deepEqual(ranks(st), [1, 2, 3, null]);
+  ({st} = lateFor({mode: 'pct', min: 3, start: {Jordan: '2026-2-2'}}));          // Jordan was in the league from Week 2
+  const j = st.find(s => s.p === 'Jordan');
+  assert.deepEqual([j.join, j.cnt, j.of, j.weeks, j.ranked], ['2026-2-2', 4, 6, 3, true]);
+  ({st} = lateFor({mode: 'pct', start: {Jordan: '2025-2-2'}}));                  // another season's choice doesn't apply
+  assert.equal(st.find(s => s.p === 'Jordan').join, '2026-2-3');
+  ({need} = lateFor({mode: 'pct', min: 3}, W4.slice(0, 1)));                     // early in the season: as many weeks as anyone has
+  assert.equal(need, 1);
+});
+
+test('Fill in the weeks before joining, with the league\'s average or lowest score', () => {
+  let {st} = lateFor({mode: 'fill', fill: 'avg'});
+  let j = st.find(s => s.p === 'Jordan');
+  assert.deepEqual([j.wk, j.tag.slice(0, 2), j.score, j.c], [[2, 2, 2, 2], ['fill', 'fill'], 8, 4]);   // averages 1.7 and 1.7, rounded
+  assert.deepEqual(st.map(s => [s.p, s.score]), [['Jordan', 8], ['Sam', 6], ['Kim', 5], ['Alex', 5]]);
+  assert.equal(st.find(s => s.p === 'Kim').tag[2], undefined, 'a week forgotten after joining is not filled in');
+  ({st} = lateFor({mode: 'fill', fill: 'low'}));
+  j = st.find(s => s.p === 'Jordan');
+  assert.deepEqual([j.wk, j.score], [[1, 1, 2, 2], 6]);
+});
+
+test('Drop worst weeks: each player\'s worst finished weeks are left out, missed weeks first', () => {
+  let {st} = lateFor({mode: 'drop', drop: 1});
+  assert.deepEqual(st.map(s => [s.p, s.score]), [['Kim', 5], ['Sam', 5], ['Alex', 5], ['Jordan', 4]]);
+  assert.deepEqual(st.find(s => s.p === 'Jordan').tag, ['drop']);
+  ({st} = lateFor({mode: 'drop', drop: 2}));
+  assert.deepEqual(st.map(s => [s.p, s.score]), [['Kim', 4], ['Jordan', 4], ['Sam', 4], ['Alex', 4]]);
+  ({st} = lateFor({mode: 'drop', drop: 3}, W4.slice(0, 2)));                     // never every week: at most all but one
+  assert.ok(st.every(s => s.tag.filter(Boolean).length === 1));
+});
+
+test('Total correct picks: missed weeks are 0', () => {
+  const {st} = lateFor({mode: 'total'});
+  assert.deepEqual(st.map(s => [s.p, s.score]), [['Sam', 6], ['Kim', 5], ['Alex', 5], ['Jordan', 4]]);
+  assert.ok(st.every(s => s.ranked && !s.tag.some(Boolean)));
+});
+
+test('reading the league\'s ranking setting', () => {
+  assert.deepEqual(readRanking(undefined), {mode: 'pct', min: 3, fill: 'avg', drop: 2, start: {}});
+  assert.deepEqual(readRanking({hidePicks: true, rank: {mode: 'drop', drop: 4, min: 0, fill: 'x'}, start: {Jordan: '2026-2-5', Bad: 'week 5', Pre: '2026-1-2'}}),
+    {mode: 'drop', min: 3, fill: 'avg', drop: 4, start: {Jordan: '2026-2-5'}});
+  assert.equal(readRanking({rank: {mode: 'nope'}}).mode, 'pct');
+  assert.equal(rankBy({mode: 'drop', drop: 1}), "correct picks, leaving out each player's 1 worst week");
+  assert.equal(rankBy(readRanking()), 'Pct since joining');
 });
 
 test('hidden picks: your own always show, others only after kickoff', () => {

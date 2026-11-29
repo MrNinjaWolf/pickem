@@ -46,6 +46,29 @@
           "hidePicks": {
             ".validate": "newData.isBoolean()"
           },
+          "rank": {
+            ".validate": "newData.hasChild('mode')",
+            "mode": {
+              ".validate": "newData.val() === 'pct' || newData.val() === 'fill' || newData.val() === 'drop' || newData.val() === 'total'"
+            },
+            "fill": {
+              ".validate": "newData.val() === 'avg' || newData.val() === 'low'"
+            },
+            "min": {
+              ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 8"
+            },
+            "drop": {
+              ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 8"
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
+          "start": {
+            "$name": {
+              ".validate": "newData.isString() && newData.val().matches(/^20[0-9][0-9]-[23]-[0-9][0-9]?$/) && $name.length <= 24"
+            }
+          },
           "$other": {
             ".validate": false
           }
