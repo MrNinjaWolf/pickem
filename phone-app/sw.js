@@ -18,11 +18,14 @@ self.addEventListener('push', e => {
   try { d = e.data ? e.data.json() : {}; } catch (err) { d = {body: e.data ? e.data.text() : ''}; }
   e.waitUntil(self.registration.showNotification(d.title || "Pick'Em", {body: d.body || '', icon: 'icon-512.png', badge: 'icon-180.png', data: {url: d.url || './'}}));
 });
+// Tapped: bring Pick'Em forward if it's already open and tell it what to show (e.g. the CFP page), or open it.
 self.addEventListener('notificationclick', e => {
   e.notification.close();
   const url = new URL((e.notification.data && e.notification.data.url) || './', self.location.origin).href;
   e.waitUntil(self.clients.matchAll({type: 'window', includeUncontrolled: true}).then(list => {
-    for (const c of list) if (c.url.startsWith(self.location.origin)) return c.focus();
-    return self.clients.openWindow(url);
+    const c = list.find(x => x.url.startsWith(self.location.origin));
+    if (!c) return self.clients.openWindow(url);
+    c.postMessage({type: 'open', url});
+    return c.focus();
   }));
 });

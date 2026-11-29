@@ -263,6 +263,8 @@ select option{color:#000}
 /* ---------- scorecard + standings */
 #sctitle,#sttitle{padding:16px 16px 0;font-size:20px;font-weight:800;letter-spacing:-.01em}
 #stnote{padding:2px 16px 12px;color:var(--muted);font-size:13px}
+#scnote{padding:0 16px 10px;color:var(--muted);font-size:13px}
+#scnote:empty{display:none}
 #leader{margin:8px 16px 12px;display:inline-block;padding:6px 12px;border-radius:999px;background:rgba(255,197,61,.12);border:1px solid rgba(255,197,61,.3);color:var(--gold);font-weight:700;font-size:13px}
 .tw{overflow-x:auto;margin:0 12px 56px;border-radius:var(--radius);border:1px solid var(--line);background:var(--surface);box-shadow:var(--shadow);-webkit-overflow-scrolling:touch}
 table{border-collapse:separate;border-spacing:0;width:100%;min-width:max-content}
@@ -587,6 +589,7 @@ td.neg{color:var(--bad)}
     <section id="score" class="view hide">
       <div id="sctitle"></div>
       <div id="leader"></div>
+      <div id="scnote"></div>
       <div class="tw"><table id="sctable"></table></div>
     </section>
     <section id="stand" class="view hide">
@@ -660,6 +663,12 @@ td.neg{color:var(--bad)}
           <p style="margin:4px 0 0;color:var(--muted);font-size:13px">A name belongs to the login with the same username, and only that person can pick for it.</p>
           <ul class="plist" id="plist"></ul>
           <div class="addrow"><input id="padd" type="text" placeholder="Name (their username)" autocapitalize="off" autocorrect="off" spellcheck="false"><button class="btn" id="paddbtn" type="button">Add</button></div>
+        </div>
+        <div class="wzbox ns" id="pvbox">
+          <h3 style="margin:0">Pick privacy</h3>
+          <p class="muted" style="margin:4px 0 0">For <b id="pvlg"></b>. When this is off, everyone can see everyone's picks as soon as they're made.</p>
+          <label class="sw"><input type="checkbox" id="pv-hide"><span>Hide each player's picks from the others until that game kicks off</span></label>
+          <div class="err" id="pv-msg"></div>
         </div>
         <div class="wzbox">
           <h3 style="margin:0">Create a login</h3>
@@ -787,9 +796,18 @@ function usePeriods(list) {
 }
 
 const LS = k => { try { return JSON.parse(localStorage.getItem('nflpickem.' + k)); } catch (e) { return null; } };
-const setLS = (k, v) => { try { localStorage.setItem('nflpickem.' + k, JSON.stringify(v)); } catch (e) { /* storage full or blocked */ } };
+const setLS = (k, v) => { try { localStorage.setItem('nflpickem.' + k, JSON.stringify(v)); return true; } catch (e) { return false; } };   // false: storage full or blocked
+/** Saves something that matters (picks, changes waiting to sync). If the phone's storage is full, it first clears
+ *  the copies of ESPN data, which are downloaded again when needed. */
+const keepLS = (k, v) => setLS(k, v) || (freeSpace(), setLS(k, v));
+function freeSpace() {
+  try {
+    for (const k of Object.keys(localStorage))
+      if (/^nflpickem\.(sum|csum|cfbt|games)\./.test(k) && k !== 'nflpickem.games.' + wk()) localStorage.removeItem(k);
+  } catch (e) { /* blocked */ }
+}
 const lsl = (lg, k) => LS('db.' + lg + '.' + k);            // data kept separately for each database
-const setlsl = (lg, k, v) => setLS('db.' + lg + '.' + k, v);
+const setlsl = (lg, k, v) => keepLS('db.' + lg + '.' + k, v);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const cmp = (a, b) => a.localeCompare(b, undefined, {sensitivity: 'base'});
 const clean = s => String(s).replace(/[\t\r\n|.$#\[\]\/"\\]/g, ' ').trim().slice(0, 24);
@@ -802,6 +820,8 @@ let auth = LS('auth');                    // {user, refresh, id, exp} - the save
 let leagues = LS('leagues') || [];        // databases this user has been given
 let league = LS('league') || '';
 let profiles = [], picks = {}, profile = null;   // picks: "profile|weekKey|gameId" -> team abbreviation
+let hidden = {};                          // "profile|weekKey|gameId" -> true: another player's pick, hidden until kickoff
+let lgSettings = {};                      // this database's settings (/leagues/<db>/settings), e.g. {hidePicks: true}
 let screen = 'login', loadedOnce = false;
 let mode = 'nfl';
 // ---- iPhone Duo (unfolded): its own layout. Safari doesn't say which iPhone it is, so it's recognised by
@@ -831,7 +851,7 @@ let lastFetch = 0, wasComplete = false, lastKey = null;
 
 const wk = () => season + '-' + period.type + '-' + period.week;
 const pk = (p, gid) => p + '|' + wk() + '|' + gid;
-const save = () => { if (!league) return; setlsl(league, 'profiles', profiles); setlsl(league, 'picks', picks); setlsl(league, 'profile', profile); };
+const save = () => { if (!league) return; setlsl(league, 'profiles', profiles); setlsl(league, 'picks', picks); setlsl(league, 'hidden', hidden); setlsl(league, 'profile', profile); };
 const active = () => screen === 'app' && !!auth && !!league;
 const syncOn = () => active() && !!cfg.url;
 const isAdmin = () => !!auth && auth.user === ADMIN;
@@ -935,11 +955,21 @@ function syncProblem(e) {
 }
 // Changes waiting to reach the database, oldest first. Each is sent on its own, so a phone that was
 // offline never re-uploads its whole copy over other players' newer picks or brings back deleted ones.
-const outbox = lg => lsl(lg, 'outbox') || [];
+// The copy in memory is the one used while the app is open, so a change still goes out even if the
+// phone's storage is too full to keep it.
+const outboxes = {};
+const outbox = lg => outboxes[lg] || (outboxes[lg] = lsl(lg, 'outbox') || []);
+function setOutbox(lg, list) {
+  outboxes[lg] = list;
+  if (!setlsl(lg, 'outbox', list) && list.length && !setOutbox.warned) {
+    setOutbox.warned = true;
+    toast("This phone's storage is full. Keep Pick'Em open until your picks have synced.");
+  }
+}
 function syncSend(method, path, body) {
   if (!syncOn()) return;
   const lg = league;
-  setlsl(lg, 'outbox', outbox(lg).concat([{method, path, body}]));
+  setOutbox(lg, outbox(lg).concat([{method, path, body}]));
   enqueue(async () => {
     try { await sendOutbox(lg); chip.bad = false; }
     catch (e) { syncProblem(e); }
@@ -956,7 +986,7 @@ async function sendOutbox(lg) {
       toast('The database refused a change, so it was undone');
       setTimeout(pull, 0);                          // reload the real data once this finishes
     }
-    setlsl(lg, 'outbox', outbox(lg).slice(1));
+    setOutbox(lg, outbox(lg).slice(1));
   }
 }
 /** Applies a queued change to downloaded data, so a tap made during a download does not flicker away. */
@@ -967,6 +997,13 @@ function applyOp(names, map, op) {
 }
 const sameMap = (a, b) => { const ka = Object.keys(a); return ka.length === Object.keys(b).length && ka.every(k => b[k] === a[k]); };
 
+/** Every pick in a database. When the administrator hides picks until kickoff (Admin > Pick privacy), the database
+ *  won't send other players' picks, so they come through the server, which leaves out the ones for games that haven't
+ *  started and lists those games under "hidden" (so the Scorecard can still show who has picked). */
+async function picksTree(lg, base, sets) {
+  if (!sets.hidePicks) return {picks: (await dbCall('GET', base + '/picks')) || {}, hidden: {}};
+  return api('/api/picks', {idToken: await idToken(), league: lg});
+}
 function pull() {
   if (!syncOn()) return Promise.resolve('off');
   const lg = league, base = dbBase();
@@ -974,17 +1011,23 @@ function pull() {
     try {
       if (lg !== league) return 'stale';
       await sendOutbox(lg);
-      const root = (await dbCall('GET', base)) || {};
+      const [prof, st] = await Promise.all([dbCall('GET', base + '/profiles'), dbCall('GET', base + '/settings').catch(() => undefined)]);
+      const sets = st === undefined ? lgSettings : st || {};          // couldn't read the settings: keep the last ones
+      const tree = await picksTree(lg, base, sets);
       if (lg !== league) return 'stale';
-      const names = new Set(Object.keys(root.profiles || {})), rk = {};
-      for (const [w, byP] of Object.entries(root.picks || {}))
+      const names = new Set(Object.keys(prof || {})), rk = {}, hk = {};
+      for (const [w, byP] of Object.entries(tree.picks || {}))
         for (const [p, byG] of Object.entries(byP || {}))
           for (const [g, ab] of Object.entries(byG || {})) rk[`${p}|${w}|${g}`] = ab;
+      for (const [w, byP] of Object.entries(tree.hidden || {}))
+        for (const [p, ids] of Object.entries(byP || {}))
+          for (const g of ids || []) hk[`${p}|${w}|${g}`] = true;
       outbox(lg).forEach(op => applyOp(names, rk, op));
-      const rp = [...names].sort(cmp);
+      const rp = [...names].sort(cmp), setsChanged = JSON.stringify(sets) !== JSON.stringify(lgSettings);
       chip.bad = false;
-      if (JSON.stringify(rp) === JSON.stringify([...profiles].sort(cmp)) && sameMap(rk, picks)) { chip(); return 'same'; }
-      profiles = rp; picks = rk;
+      if (setsChanged) { lgSettings = sets; setlsl(lg, 'settings', sets); }
+      if (!setsChanged && JSON.stringify(rp) === JSON.stringify([...profiles].sort(cmp)) && sameMap(rk, picks) && sameMap(hk, hidden)) { chip(); return 'same'; }
+      profiles = rp; picks = rk; hidden = hk;
       profile = myProfile();
       save(); updateHeader(); render(); chip();
       return 'remote';
@@ -1020,6 +1063,7 @@ function fillLoginFields() {
 /** Removes this device's saved copy of every database (used on log out and when someone else logs in). */
 function clearLocalData() {
   try { Object.keys(localStorage).filter(k => k.startsWith('nflpickem.db.')).forEach(k => localStorage.removeItem(k)); } catch (e) { /* blocked */ }
+  for (const k of Object.keys(outboxes)) delete outboxes[k];
   leagues = []; league = ''; setLS('leagues', null); setLS('league', null);
 }
 async function manualLogout() {
@@ -1036,7 +1080,7 @@ async function manualLogout() {
 }
 function logout(msg) {
   auth = null; setLS('auth', null);
-  profiles = []; picks = {}; profile = null; games = [];
+  profiles = []; picks = {}; hidden = {}; lgSettings = {}; profile = null; games = [];
   $('#loginerr').textContent = msg || '';
   $('#lgpass').value = '';
   fillLoginFields();
@@ -1081,7 +1125,7 @@ async function recheckAccess() {                    // a request was refused: ha
 }
 async function enterLeague(id) {
   league = id; setLS('league', id);
-  profiles = lsl(id, 'profiles') || []; picks = lsl(id, 'picks') || {};
+  profiles = lsl(id, 'profiles') || []; picks = lsl(id, 'picks') || {}; hidden = lsl(id, 'hidden') || {}; lgSettings = lsl(id, 'settings') || {};
   profile = myProfile();
   showScreen('app');
   if (!isAdmin() && !$('#admin').classList.contains('hide')) showTab('picks');
@@ -1174,7 +1218,9 @@ async function loadGames(initial) {
     const same = wk() === lastKey, before = wasComplete;
     render();
     const done = isComplete();
-    if (same && done && !before) showTab('score');   // week just finished
+    // The week just finished while you were watching the Picks tab: show the results. Never from another tab or
+    // the CFP page (it used to open the Scorecard on top of the CFP page, or pull you off Profile mid-typing).
+    if (same && done && !before && mode === 'nfl' && !$('#picks').classList.contains('hide')) showTab('score');
     wasComplete = done; lastKey = wk();
   } catch (e) {
     setStatus('Offline \u2013 showing saved data');
@@ -1237,12 +1283,15 @@ async function loadSummaries(list) {               // a few at a time, for the s
   const todo = list.filter(g => g.state === 'pre');
   for (let i = 0; i < todo.length; i += 3) await Promise.all(todo.slice(i, i + 3).map(loadSummary));
 }
-function pruneSummaries() {                         // forget matchups more than three weeks old
+/** Forgets ESPN data this phone no longer needs: matchup and college stats more than three weeks old, and games from
+ *  seasons before last season (Standings downloads them again if an old season is opened). */
+function pruneCaches() {
   try {
     for (const k of Object.keys(localStorage)) {
-      if (!k.startsWith('nflpickem.sum.')) continue;
-      const v = JSON.parse(localStorage.getItem(k));
-      if (!v || Date.now() - v.t > 21 * 86400e3) localStorage.removeItem(k);
+      if (/^nflpickem\.(sum|csum|cfbt)\./.test(k)) {
+        let v = null; try { v = JSON.parse(localStorage.getItem(k)); } catch (e) { /* unreadable: remove it */ }
+        if (!v || !(Date.now() - v.t <= 21 * 86400e3)) localStorage.removeItem(k);
+      } else if (k.startsWith('nflpickem.games.') && +k.slice(16, 20) < season - 1) localStorage.removeItem(k);
     }
   } catch (e) { /* blocked */ }
 }
@@ -1279,11 +1328,11 @@ function deleteProfile(name) {
     enqueue(() => dbCall('DELETE', cfg.url + '/access/' + encodeURIComponent(u) + '/leagues/' + encodeURIComponent(lg)))
       .then(() => { toast(`"${u}" can no longer see "${lg}"`); adminLog(`Removed "${u}"'s access to ${lg}`); }, e => toast(friendly(e)));
   adminLog(`Removed "${name}" from ${lg} (their picks were deleted)`);
-  for (const k of Object.keys(picks)) {
+  for (const k of [...Object.keys(picks), ...Object.keys(hidden)]) {     // hidden: picks for games that haven't started
     if (k.startsWith(name + '|')) {
       const [p, w, g] = k.split('|');
       syncSend('DELETE', `/picks/${w}/${encodeURIComponent(p)}/${g}`);
-      delete picks[k];
+      delete picks[k]; delete hidden[k];
     }
   }
   syncSend('DELETE', '/profiles/' + encodeURIComponent(name));
@@ -1443,6 +1492,26 @@ async function createDatabase() {
   } catch (e) { m.textContent = friendly(e); }
   $('#newdbbtn').disabled = false;
 }
+/** Admin > Pick privacy: hide each player's picks from the others until that game kicks off (off by default). */
+async function savePickPrivacy() {
+  const box = $('#pv-hide'), on = box.checked, m = $('#pv-msg'), lg = league;
+  m.classList.remove('ok'); m.textContent = on ? 'Checking the server…' : 'Saving…'; box.disabled = true;
+  try {
+    // With picks hidden, every player's app gets picks from the server, so make sure that works first.
+    if (on) await api('/api/picks', {idToken: await idToken(), league: lg});
+    const next = {...lgSettings, hidePicks: on};
+    try { await dbCall('PUT', dbBase() + '/settings', next); }
+    catch (e) { throw new Error(e.status >= 400 && e.status < 500 ? 'The database refused the change. Install the latest database rules (above), then try again.' : friendly(e)); }
+    lgSettings = next; setlsl(lg, 'settings', next);
+    m.classList.add('ok'); m.textContent = on ? "Saved. Picks stay hidden until each game kicks off." : 'Saved. Everyone can see all picks again.';
+    adminLog(`${on ? 'Hid' : 'Showed'} picks before kickoff in ${lg}`);
+    pull();
+  } catch (e) {
+    box.checked = !on;
+    m.textContent = on ? "Couldn't turn this on: " + e.message : e.message;
+  }
+  box.disabled = false;
+}
 async function renamePlayer(from) {
   const to = clean(prompt(`New name for "${from}" (use their username so they can pick for it):`, from) || '');
   if (!to || to === from) return;
@@ -1524,7 +1593,7 @@ async function checkRules(install) {
     const j = await api('/api/admin-rules', {idToken: await idToken(), install: !!install});
     m.classList.toggle('ok', j.upToDate);
     m.textContent = j.upToDate ? (install ? 'Installed. Your database rules are up to date \u2714' : 'Up to date \u2714')
-      : 'Out of date: some features (emails, activity, pick locking, notifications) need the latest rules. Tap Install.';
+      : 'Out of date: some features (emails, activity, pick locking, notifications, pick privacy) need the latest rules. Tap Install.';
     b.classList.toggle('alt', j.upToDate);
     if (install && j.upToDate) { loadEmails(); loadMailLog(); loadNotifySettings(); loadActivity(); }
   } catch (e) { m.textContent = e.message; }
@@ -1534,7 +1603,8 @@ async function checkRules(install) {
 /** Administrator page: the players on this database. */
 function renderAdmin() {
   if (!isAdmin()) return;
-  $('#nulg').textContent = league; $('#nulg2').textContent = league; $('#dbcur').textContent = league;
+  $('#nulg').textContent = league; $('#nulg2').textContent = league; $('#dbcur').textContent = league; $('#pvlg').textContent = league;
+  if (!$('#pv-hide').disabled) $('#pv-hide').checked = !!lgSettings.hidePicks;     // not while it's being saved
   $('#plist').innerHTML = profiles.length ? profiles.map((p, i) =>
     `<li style="animation-delay:${i * 30}ms"><span class="av">${esc(p.charAt(0).toUpperCase())}</span><span class="nm">${esc(p)}${mine(p) ? ' <span class="you">(you)</span>' : ''}</span>` +
     (/^[a-z0-9_-]+$/.test(p.toLowerCase()) && !mine(p) ? `<button type="button" class="x key" data-pw="${esc(p)}" aria-label="Reset password for ${esc(p)}" title="Reset password">&#128273;</button>` : '') +
@@ -1750,7 +1820,8 @@ function renderPicks() {
       : "Your name isn't on this database's player list yet, so you can't make picks. Ask the administrator to add it.";
     $('#games').innerHTML = ''; return;
   }
-  const hint = mine(profile) ? (toPick().length ? 'Tap an open game to see its matchup and pick it. ' : '') + 'Tap a picked team again to clear it. Picks lock at kickoff.'
+  const hint = mine(profile) ? (toPick().length ? 'Tap an open game to see its matchup and pick it. ' : '') + 'Tap a picked team again to clear it. Picks lock at kickoff.' +
+      (lgSettings.hidePicks ? " The other players can't see your picks until each game kicks off." : '')
     : myProfile() ? `You're looking at ${esc(profile)}'s picks. You can only pick for yourself.`
     : "Your name isn't on the list yet, so you can't make picks. Ask the administrator to add it.";
   if (isDuo) { renderPicksDuo(hint); return; }
@@ -1782,6 +1853,7 @@ function renderScore() {
     let cells = '';
     cols.forEach((p, i) => {
       const o = outcome(p, g), ab = picks[pk(p, g.id)];
+      if (o === 'N' && hidden[pk(p, g.id)]) { cells += '<td class="none" title="Picked. Hidden until kickoff">&#128274;</td>'; P[i]++; return; }
       if (o === 'N') { cells += '<td class="none">\u2014</td>'; N[i]++; return; }
       if (o === 'P') P[i]++; else if (o === 'W') W[i]++; else if (o === 'L') L[i]++;
       cells += pickCell(g, ab, o);
@@ -1799,6 +1871,8 @@ function renderScore() {
   const best = Math.max(0, ...W);
   $('#leader').textContent = best === 0 ? 'No correct picks yet'
     : (complete ? 'Week winner: ' : 'Leading: ') + cols.filter((p, i) => W[i] === best).join(', ') + ` (${best} correct)`;
+  $('#scnote').textContent = lgSettings.hidePicks && games.some(g => !(Date.parse(g.date) <= Date.now()))
+    ? "\u{1F512} Everyone's picks stay hidden until each game kicks off." : '';
 }
 /** A scorecard cell in the picked team's colors, with its logo and a check or cross once the game is final. */
 function pickCell(g, ab, o) {
@@ -1833,7 +1907,17 @@ const seasonWeeks = () => allWeeks().filter(w => !isPre(w));   // the preseason 
 const preWeeks = () => allWeeks().filter(isPre);
 let seasonBusy = false, lastSeason = 0;
 
-/** Season standings from the picks and each week's results: players ranked by Pct, +/-, then total correct. */
+// Ranking (season, preseason, the archive and the results emails): 1. most correct picks, 2. +/- (each pick adds the
+// margin its team won by, or subtracts the margin it lost by), 3. Pct. A game you don't pick earns nothing. (Ranking
+// by Pct first rewarded skipping the hard games.)
+const pctOf = s => s.c + s.l ? s.c / (s.c + s.l) : -1;
+const rankCmp = (a, b) => b.c - a.c || b.d - a.d || pctOf(b) - pctOf(a) || cmp(a.p, b.p);
+const sameRank = (a, b) => a.c === b.c && a.d === b.d && pctOf(a) === pctOf(b);
+const fmtPct = s => s.c + s.l ? (s.c / (s.c + s.l)).toFixed(3).replace(/^0/, '') : '—';
+const fmtDiff = s => (s.d > 0 ? '+' : '') + (s.d || 0);
+const diffCls = s => s.d > 0 ? 'pos' : s.d < 0 ? 'neg' : '';
+
+/** Season standings from the picks and each week's results, in rank order. */
 function computeStandings(weeks) {
   const st = profiles.map(p => ({p, c: 0, l: 0, d: 0, won: 0, by: [], perfect: 0, run: 0, best: 0}));   // d: point differential of every decided pick
   const winners = [];
@@ -1863,26 +1947,20 @@ function computeStandings(weeks) {
       }
     }
   }
-  // Ranked by 1. win percentage, 2. point differential, 3. total correct
-  const pctOf = s => s.c + s.l ? s.c / (s.c + s.l) : -1;
-  st.sort((a, b) => pctOf(b) - pctOf(a) || b.d - a.d || b.c - a.c || cmp(a.p, b.p));
+  st.sort(rankCmp);
   return {st, winners, finals};
 }
 function renderStandings() {
   const weeks = seasonWeeks(), {st, winners, finals} = computeStandings(weeks);
-  const pctOf = s => s.c + s.l ? s.c / (s.c + s.l) : -1;
-  const same = (a, b) => pctOf(a) === pctOf(b) && a.d === b.d && a.c === b.c;
   let rank = 0;
   const rows = st.map((s, i) => {
-    if (i === 0 || !same(s, st[i - 1])) rank = i + 1;
+    if (i === 0 || !sameRank(s, st[i - 1])) rank = i + 1;
     const tot = s.c + s.l;
-    const pct = tot ? (s.c / tot).toFixed(3).replace(/^0/, '') : '\u2014';
-    const diff = tot ? (s.d > 0 ? '+' : '') + s.d : '\u2014';
     return `<tr${rank === 1 && tot ? ' class="lead"' : ''}><td><span class="rk${tot && rank <= 3 ? ' r' + rank : ''}">${rank}</span>${esc(s.p)}</td>` +
-      `<td>${pct}</td><td class="${s.d > 0 ? 'pos' : s.d < 0 ? 'neg' : ''}">${diff}</td><td>${s.c}</td><td>${s.l}</td><td>${s.won}</td>` +
+      `<td>${s.c}</td><td>${s.l}</td><td class="${diffCls(s)}">${tot ? fmtDiff(s) : '\u2014'}</td><td>${fmtPct(s)}</td><td>${s.won}</td>` +
       s.by.map(v => `<td>${v === null ? '\u2014' : v}</td>`).join('') + '</tr>';
   });
-  $('#sttable').innerHTML = '<tr><th>Player</th><th>Pct</th><th>+/\u2212</th><th>Correct</th><th>Wrong</th><th>Weeks Won</th>' +
+  $('#sttable').innerHTML = '<tr><th>Player</th><th>Correct</th><th>Wrong</th><th>+/\u2212</th><th>Pct</th><th>Weeks Won</th>' +
     weeks.map(k => `<th>${esc(weekLabel(k))}</th>`).join('') + '</tr>' + rows.join('');
   const shown = standSeason || season, seasons = allSeasons();
   if (document.activeElement && document.activeElement.id === 'stseason') { /* being chosen: don't rebuild it */ } else
@@ -1892,12 +1970,12 @@ function renderStandings() {
   renderTrophies(st, winners, shown);
   renderMyStats(weeks);
   if (!seasonBusy) $('#stnote').textContent = weeks.length
-    ? 'Ranked by Pct, then +/\u2212 (each pick adds the margin its team won by, or subtracts the margin it lost by), then total correct. Weekly columns show correct picks.'
+    ? 'Ranked by correct picks, then +/\u2212 (each pick adds the margin its team won by, or subtracts the margin it lost by), then Pct. A game you don\'t pick earns nothing. Weekly columns show correct picks.'
     : preWeeks().length ? 'The season standings start with Week 1. Preseason picks are ranked separately below.'
     : 'Make some picks and the standings will build here.';
 }
 
-/** Preseason rankings: preseason picks only, ranked like the season (Pct, then +/-, then total correct). */
+/** Preseason rankings: preseason picks only, ranked like the season (correct picks, then +/-, then Pct). */
 function renderPreseason() {
   const box = $('#preseason'), weeks = preWeeks();
   const st = profiles.map(p => ({p, c: 0, l: 0, d: 0}));
@@ -1917,17 +1995,15 @@ function renderPreseason() {
     box.innerHTML = weeks.length ? '<div class="wzbox" style="margin:0 12px 12px"><h4>Preseason rankings</h4><div class="muted">Results show here once preseason games finish. They don\'t count toward the season.</div></div>' : '';
     return;
   }
-  const pct = s => s.c / (s.c + s.l);
-  ranked.sort((a, b) => pct(b) - pct(a) || b.d - a.d || b.c - a.c || cmp(a.p, b.p));
+  ranked.sort(rankCmp);
   let rank = 0;
   const rows = ranked.map((s, i) => {
-    const prev = ranked[i - 1];
-    if (!prev || pct(prev) !== pct(s) || prev.d !== s.d || prev.c !== s.c) rank = i + 1;
-    return `<tr${rank === 1 ? ' class="lead"' : ''}><td><span class="rk${rank <= 3 ? ' r' + rank : ''}">${rank}</span>${esc(s.p)}</td><td>${pct(s).toFixed(3).replace(/^0/, '')}</td>` +
-      `<td class="${s.d > 0 ? 'pos' : s.d < 0 ? 'neg' : ''}">${(s.d > 0 ? '+' : '') + s.d}</td><td>${s.c}</td><td>${s.l}</td></tr>`;
+    if (i === 0 || !sameRank(s, ranked[i - 1])) rank = i + 1;
+    return `<tr${rank === 1 ? ' class="lead"' : ''}><td><span class="rk${rank <= 3 ? ' r' + rank : ''}">${rank}</span>${esc(s.p)}</td><td>${s.c}</td><td>${s.l}</td>` +
+      `<td class="${diffCls(s)}">${fmtDiff(s)}</td><td>${fmtPct(s)}</td></tr>`;
   }).join('');
   box.innerHTML = `<div class="wzbox" style="margin:0 12px 12px"><h4>Preseason rankings</h4><div class="tw"><table class="pretable">` +
-    `<tr><th>Player</th><th>Pct</th><th>+/\u2212</th><th>Correct</th><th>Wrong</th></tr>${rows}</table></div>` +
+    `<tr><th>Player</th><th>Correct</th><th>Wrong</th><th>+/\u2212</th><th>Pct</th></tr>${rows}</table></div>` +
     `<div class="muted" style="font-size:12px;margin-top:6px">Just for fun: preseason picks don't count toward the season standings.</div></div>`;
 }
 
@@ -1944,10 +2020,11 @@ function renderPastSeasons() {
   box.innerHTML = '<div class="wzbox" style="margin:0 12px 12px"><h4>Past seasons</h4>' + yrs.map(y => {
     const a = archives[y] || {}, rows = a.rows || [], top = rows[0];
     const head = `<b>${esc(y)}</b> ${a.champ ? `\u{1F451} ${esc(a.champ)}` : top ? `Leader: ${esc(top.p)}` : ''}${a.cfpWinner ? ` \u2022 CFP bracket: ${esc(a.cfpWinner)}` : ''}`;
-    const body = rows.map((r, i) => `<tr><td><span class="rk${i < 3 ? ' r' + (i + 1) : ''}">${i + 1}</span>${esc(r.p)}</td><td>${fmtPct3(r.c, r.l)}</td>` +
-      `<td class="${r.d > 0 ? 'pos' : r.d < 0 ? 'neg' : ''}">${(r.d > 0 ? '+' : '') + (r.d || 0)}</td><td>${r.c}-${r.l}</td><td>${r.won || 0}</td></tr>`).join('');
+    // rows are kept in the order they were ranked when the season was saved
+    const body = rows.map((r, i) => `<tr><td><span class="rk${i < 3 ? ' r' + (i + 1) : ''}">${i + 1}</span>${esc(r.p)}</td><td>${r.c}-${r.l}</td>` +
+      `<td class="${diffCls(r)}">${fmtDiff(r)}</td><td>${fmtPct3(r.c, r.l)}</td><td>${r.won || 0}</td></tr>`).join('');
     return `<details class="past"><summary>${head}<small>${a.weeks || 0} weeks</small></summary><div class="tw" style="margin:8px 0 0"><table>` +
-      `<tr><th>Player</th><th>Pct</th><th>+/\u2212</th><th>W-L</th><th>Weeks won</th></tr>${body}</table></div></details>`;
+      `<tr><th>Player</th><th>W-L</th><th>+/\u2212</th><th>Pct</th><th>Weeks won</th></tr>${body}</table></div></details>`;
   }).join('') + '</div>';
 }
 function renderArchiveAdmin() {
@@ -1989,8 +2066,12 @@ async function downloadCsv() {
   try {
     const {st, weeks} = await seasonStandings(yr);
     const q = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
-    const lines = [['Rank', 'Player', 'Pct', '+/-', 'Correct', 'Wrong', 'Weeks won', 'Perfect weeks', ...weeks.map(weekLabel)].map(q).join(',')];
-    st.forEach((r, i) => lines.push([i + 1, r.p, fmtPct3(r.c, r.l), r.d, r.c, r.l, r.won, r.perfect, ...r.by.map(v => v === null ? '' : v)].map(q).join(',')));
+    const lines = [['Rank', 'Player', 'Correct', 'Wrong', '+/-', 'Pct', 'Weeks won', 'Perfect weeks', ...weeks.map(weekLabel)].map(q).join(',')];
+    let rank = 0;
+    st.forEach((r, i) => {
+      if (i === 0 || !sameRank(r, st[i - 1])) rank = i + 1;
+      lines.push([rank, r.p, r.c, r.l, r.d, fmtPct3(r.c, r.l), r.won, r.perfect, ...r.by.map(v => v === null ? '' : v)].map(q).join(','));
+    });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([lines.join('\r\n') + '\r\n'], {type: 'text/csv'}));
     a.download = `pickem-${league}-${yr}-standings.csv`.replace(/[^\w.-]+/g, '-');
@@ -2296,9 +2377,10 @@ function cfpTopHtml() {
   const rows = (p.ranks || []).slice(0, 25).map(r => {
     const t = r.team || {}, logo = ((t.logos || [])[0] || {}).href || t.logo || '';
     const prev = r.previous || 0, mv = prev ? prev - r.current : null;
+    const school = t.location || t.nickname || t.name || '', mascot = t.name && t.name !== school ? t.name : '';   // ESPN: location "Georgia", name "Bulldogs"
     const tr = mv === null ? '<span class="mv nw">NEW</span>' : mv > 0 ? `<span class="mv up">▲${mv}</span>` : mv < 0 ? `<span class="mv dn">▼${-mv}</span>` : '<span class="mv">–</span>';
     return `<li style="--c:${esc(t.color ? '#' + t.color : '#334155')}"><span class="n">${r.current}</span>${logo ? `<img src="${esc(logo)}" alt="" loading="lazy">` : '<span></span>'}` +
-      `<span class="tm"><b>${esc(t.location || t.name || '')}</b><span>${esc(t.nickname || t.name || '')}</span></span><span class="rec">${esc(r.recordSummary || '')}</span>${tr}</li>`;
+      `<span class="tm"><b>${esc(school)}</b><span>${esc(mascot)}</span></span><span class="rec">${esc(r.recordSummary || '')}</span>${tr}</li>`;
   }).join('');
   const set = cfp.br && cfp.br.set;
   return `<div class="cfphead"><h2>${name}</h2><p>${esc(week || '')}${p.date ? ' • ' + esc(fmtDay(p.date)) : ''}</p></div>` +
@@ -2916,8 +2998,8 @@ async function renderPush() {
   if (!vapidKey) { note.textContent = "Notifications aren't set up on the server yet."; btn.classList.add('hide'); return; }
   if (Notification.permission === 'denied') { note.textContent = 'Notifications are blocked for this app. Turn them on in your phone\'s Settings, then come back here.'; btn.classList.add('hide'); return; }
   const sub = await currentSub();
-  note.textContent = sub ? 'On for this device: pick reminders 2 hours before kickoff, and the result of each game you pick.'
-    : 'Get a reminder 2 hours before kickoff if you have picks to make, and the result of each game you pick.';
+  note.textContent = sub ? 'On for this device: reminders before kickoff when you have picks to make, and the result of each game you pick. Choose which ones under What you get.'
+    : 'Get a reminder before kickoff when you have picks to make, and the result of each game you pick.';
   btn.textContent = sub ? 'Turn off notifications' : 'Turn on notifications';
   btn.classList.toggle('alt', !!sub);
   test.classList.toggle('hide', !sub);
@@ -3063,6 +3145,7 @@ $('#elist').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target
 $('#testmail').onclick = sendTestEmail;
 $('#ns-save').onclick = saveNotify;
 $('#newdbbtn').onclick = createDatabase;
+$('#pv-hide').addEventListener('change', savePickPrivacy);
 $('#rulesbtn').onclick = () => { if (confirm('Install the latest database rules from the app? This replaces the rules in Firebase.')) checkRules(true); };
 $('#newdb').addEventListener('keydown', e => { if (e.key === 'Enter') createDatabase(); });
 $('#ns-now').onclick = sendReminderNow;
@@ -3088,6 +3171,16 @@ $('#refresh').onclick = () => {
 };
 $('#m-nfl').onclick = () => setMode('nfl');
 $('#m-cfp').onclick = () => setMode('cfp');
+/** A notification was tapped while Pick'Em was already open (sw.js brings it forward): show what it's about,
+ *  the CFP page for bracket notifications (their link has ?cfp=1), otherwise the NFL page. */
+function openFromNotification(url) {
+  let toCfp = false;
+  try { toCfp = new URL(url, location.href).searchParams.has('cfp'); } catch (e) { /* not a link: stay put */ return; }
+  if (screen !== 'app') { wantCfp = toCfp; return; }   // not logged in yet: opened once you are
+  if (!toCfp) setMode('nfl');
+  else if (cfp.s.on || isAdmin()) setMode('cfp');
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { const d = e.data || {}; if (d.type === 'open') openFromNotification(d.url); });
 $('#c-live').onclick = () => { clive.game = null; setCfpTab('live'); loadCfbLive(); };
 $('#c-top').onclick = () => setCfpTab('top');
 $('#c-br').onclick = () => setCfpTab('br');
@@ -3191,7 +3284,7 @@ setInterval(() => {                                   // live scores: every 20 s
 (async function init() {
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* not supported */ }
   try { if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) { /* not supported */ }
-  pruneSummaries();
+  pruneCaches();
   fillLoginFields();
   if (resetToken) { showScreen('resetpw'); ensureConfig(); return; }   // opened from a password reset email
   if (cfg.url && cfg.key) ensureConfig(); else await ensureConfig();  // with settings saved, refresh them in the background
