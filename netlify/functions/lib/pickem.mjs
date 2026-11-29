@@ -13,8 +13,12 @@ import {bracketFrom, leaderboard, cfpSeason, ORDER, ROUND_NAMES, SCORING} from '
 
 const E = k => (process.env[k] || '').trim();
 export const DOMAIN = '@pickem.app', ADMIN = 'dakota', MAILER = 'mailer';
-const REQUIRED = ['PICKEM_DB_URL', 'PICKEM_API_KEY', 'PICKEM_MAILER_PASSWORD', 'GMAIL_USER', 'GMAIL_APP_PASSWORD'];
+const DB_REQUIRED = ['PICKEM_DB_URL', 'PICKEM_API_KEY', 'PICKEM_MAILER_PASSWORD'];
+const REQUIRED = [...DB_REQUIRED, 'GMAIL_USER', 'GMAIL_APP_PASSWORD'];
+/** Settings missing for emails and notifications. */
 export const missingSettings = () => REQUIRED.filter(k => !E(k));
+/** Settings missing for the database work alone (kickoff times, hidden picks), which doesn't need Gmail. */
+export const missingDbSettings = () => DB_REQUIRED.filter(k => !E(k));
 
 // Overrides used only by tests: ESPN_BASE, PICKEM_AUTH_BASE, PICKEM_DB_NS, SMTP_HOST, SMTP_PORT, PICKEM_NOW
 const ESPN = () => E('ESPN_BASE') || 'https://site.api.espn.com/apis/site/v2/sports/football/nfl';
@@ -53,9 +57,12 @@ async function post(url, body) {
   if (!r.ok) throw new Error((j.error && j.error.message) || 'HTTP ' + r.status);
   return j;
 }
+let mailerToken = {token: '', exp: 0};               // reused while a function stays warm (a token lasts an hour)
 export async function signInMailer() {
+  if (mailerToken.token && Date.now() < mailerToken.exp) return mailerToken.token;
   const j = await post(`${AUTH()}/v1/accounts:signInWithPassword?key=${encodeURIComponent(E('PICKEM_API_KEY'))}`,
     {email: MAILER + DOMAIN, password: E('PICKEM_MAILER_PASSWORD'), returnSecureToken: true});
+  mailerToken = {token: j.idToken, exp: Date.now() + Math.max(0, (+j.expiresIn || 3600) - 600) * 1000};
   return j.idToken;
 }
 /** Which login an ID token belongs to (checked by Firebase, so it can't be faked). */
@@ -167,7 +174,7 @@ function recipients(d) {
 const picksOf = (d, lg, key, name) => ((((d.leagues[lg] || {}).picks || {})[key] || {})[name]) || {};
 const winner = g => g.away.score > g.home.score ? g.away.abbr : g.home.score > g.away.score ? g.home.abbr : 'TIE';
 
-/** Season standings for one database, ranked like the app: Pct, then point differential, then total correct. */
+/** Season standings for one database, ranked like the app: most correct picks, then point differential, then Pct. */
 async function seasonTable(d, lg, season, weekGames) {
   const all = ((d.leagues[lg] || {}).picks) || {};
   const st = Object.keys(d.leagues[lg].profiles || {}).map(n => ({n, c: 0, l: 0, d: 0}));
@@ -185,10 +192,9 @@ async function seasonTable(d, lg, season, weekGames) {
     }
   }
   const pct = s => s.c + s.l ? s.c / (s.c + s.l) : -1;
-  return st.filter(s => s.c + s.l).sort((a, b) => pct(b) - pct(a) || b.d - a.d || b.c - a.c || a.n.localeCompare(b.n));
+  return st.filter(s => s.c + s.l).sort((a, b) => b.c - a.c || b.d - a.d || pct(b) - pct(a) || a.n.localeCompare(b.n));
 }
 const ordinal = n => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
-const fmtPct = s => (s.c / (s.c + s.l)).toFixed(3).replace(/^0/, '');
 const fmtDiff = s => (s.d > 0 ? '+' : '') + s.d;
 
 function doneEmail(d, r, w, next, tables = {}) {
@@ -201,7 +207,7 @@ function doneEmail(d, r, w, next, tables = {}) {
     lines.push(`<b>${esc(lg)}</b>: you went <b>${me.c}-${me.l}</b>.${top.length ? ` Week winner: <b>${top.join(', ')}</b> (${best} correct).` : ''}`);
     const table = tables[lg] || [], at = table.findIndex(x => x.n === name);
     if (table.length) lines.push(`Season standings${at >= 0 ? ` \u2014 you're <b>${ordinal(at + 1)}</b> of ${table.length}` : ''}: ` +
-      table.slice(0, 5).map((x, i) => `${i + 1}. ${x.n === name ? '<b>' : ''}${esc(x.n)} ${fmtPct(x)} (${fmtDiff(x)})${x.n === name ? '</b>' : ''}`).join(' \u2022 '));
+      table.slice(0, 5).map((x, i) => `${i + 1}. ${x.n === name ? '<b>' : ''}${esc(x.n)} ${x.c}-${x.l} (${fmtDiff(x)})${x.n === name ? '</b>' : ''}`).join(' \u2022 '));
   }
   if (next && next.games.length) {
     const first = Math.min(...next.games.map(g => Date.parse(g.date)));
@@ -286,6 +292,50 @@ async function tidyUp(q, kick, t, log) {
   } catch (e) { log('could not tidy up old records: ' + e.message); }
 }
 
+/** Saves each game's kickoff time, so the database refuses a pick (or a change to one) once its game has started. */
+async function saveKickoffs(q, weeks, kick, log) {
+  for (const w of weeks) {
+    const have = kick[w.key] || {}, changed = {};
+    for (const g of w.games) { const k = Date.parse(g.date); if (!isNaN(k) && have[g.id] !== k) changed[g.id] = k; }
+    if (Object.keys(changed).length) {
+      try { await q('PATCH', `/kickoffs/${w.key}`, changed); kick[w.key] = {...have, ...changed}; log(`kickoff times saved for ${w.label}`); }
+      catch (e) { log(`could not save kickoff times for ${w.label}: ${e.message}`); }
+    }
+  }
+}
+/** The part of a run that needs only the database settings: kickoff times (picks lock at kickoff), the CFP bracket
+ *  lock and the daily tidy-up. Used when Gmail isn't set up yet, so the database still locks picks. */
+export async function keepLocks({log = console.log} = {}) {
+  const q = database(await signInMailer()), t = now();
+  const weeks = await nearbyWeeks();
+  const kick = (await q('GET', '/kickoffs').catch(() => null)) || {};
+  await saveKickoffs(q, weeks, kick, log);
+  await tidyUp(q, kick, t, log);
+  try {
+    if (readCfpSettings(await q('GET', '/settings/cfp').catch(() => null)).on) {
+      const {season, br} = await cfpBracket(t);
+      await saveCfpLock(q, season, br, log);
+    }
+  } catch (e) { log('could not save the CFP bracket lock: ' + e.message); }
+}
+
+const kickAsked = new Map();                          // week -> when ESPN was last asked (while a function stays warm)
+/** Kickoff times for weeks that have picks but no saved times (from before the times were saved, or weeks ahead),
+ *  taken from ESPN and saved. Used by /api/picks, which shows other players' picks only once a game has kicked off. */
+export async function fillKickoffs(q, kick, picks, log = () => {}) {
+  const todo = Object.entries(picks || {}).filter(([w, byP]) => /^\d{4}-[1-3]-\d{1,2}$/.test(w) &&
+    Object.values(byP || {}).some(byG => Object.keys(byG || {}).some(g => typeof (kick[w] || {})[g] !== 'number')) &&
+    Date.now() - (kickAsked.get(w) || 0) > 3600e3).map(([w]) => w).slice(0, 8);      // a few per call; the rest next time
+  await Promise.all(todo.map(async w => {
+    kickAsked.set(w, Date.now());
+    const [yr, type, week] = w.split('-');
+    try {
+      const games = ((await espn(`&dates=${yr}&seasontype=${type}&week=${week}`)).events || []).map(parseGame);
+      await saveKickoffs(q, [{key: w, label: w, games}], kick, log);
+    } catch (e) { log(`could not load kickoff times for ${w}: ${e.message}`); }
+  }));
+}
+
 /** Loads everything a run needs. */
 async function loadState(q) {
   const [access, emails, leagues, sent, kick, subs, settings, final, prefs] = await Promise.all(
@@ -305,15 +355,7 @@ export async function runOnce({transport = mailer(), log = console.log} = {}) {
   const opts = {fromName: s.fromName, note: s.note};
   let count = 0;
 
-  // Kickoff times, so the database refuses a pick (or a change to one) once its game has started.
-  for (const w of weeks) {
-    const have = kick[w.key] || {}, changed = {};
-    for (const g of w.games) { const k = Date.parse(g.date); if (!isNaN(k) && have[g.id] !== k) changed[g.id] = k; }
-    if (Object.keys(changed).length) {
-      try { await q('PATCH', `/kickoffs/${w.key}`, changed); log(`kickoff times saved for ${w.label}`); }
-      catch (e) { log(`could not save kickoff times for ${w.label}: ${e.message}`); }
-    }
-  }
+  await saveKickoffs(q, weeks, kick, log);
   await tidyUp(q, kick, t, log);
   if (s.paused) { log('emails and notifications are paused (Admin tab)'); return 0; }
 
@@ -446,18 +488,28 @@ export const CFP_DEFAULTS = {on: true, scoring: 'A', remind: true, rounds: true}
 export const readCfpSettings = v => ({...CFP_DEFAULTS, ...(v && typeof v === 'object' ? v : {})});
 const fullBracket = b => !!b && ORDER.every(k => (b.p || {})[k]);
 
+/** This season's playoff bracket from ESPN. */
+async function cfpBracket(t) {
+  const season = cfpSeason(t);
+  const r = await fetch(`${CFB()}/scoreboard?dates=${season}&seasontype=3&limit=200&groups=80`);
+  if (!r.ok) throw new Error('ESPN HTTP ' + r.status);
+  return {season, br: bracketFrom((await r.json()).events)};
+}
+/** Saves when brackets lock (the first kickoff), so the database refuses bracket changes after it. */
+async function saveCfpLock(q, season, br, log) {
+  if (!br.set || !br.lock) return;
+  if ((await q('GET', `/cfp/${season}/lock`).catch(() => null)) !== br.lock) {
+    await q('PUT', `/cfp/${season}/lock`, br.lock); log(`CFP bracket lock saved: ${et(br.lock)}`);
+  }
+}
+
 /** The bracket announcement, the reminder a day before the lock, and a notification after each round. */
 async function runCfp({q, d, people, phones, keys, opts, transport, log, t, was, mark}) {
   const cs = readCfpSettings(await q('GET', '/settings/cfp').catch(() => null));
   if (!cs.on) return 0;
-  const season = cfpSeason(t), key = `cfp-${season}`;
-  const r = await fetch(`${CFB()}/scoreboard?dates=${season}&seasontype=3&limit=200&groups=80`);
-  if (!r.ok) throw new Error('ESPN HTTP ' + r.status);
-  const br = bracketFrom((await r.json()).events);
+  const {season, br} = await cfpBracket(t), key = `cfp-${season}`;
   if (!br.set || !br.lock) return 0;
-  if ((await q('GET', `/cfp/${season}/lock`).catch(() => null)) !== br.lock) {
-    await q('PUT', `/cfp/${season}/lock`, br.lock); log(`CFP bracket lock saved: ${et(br.lock)}`);
-  }
+  await saveCfpLock(q, season, br, log);
   const url = appUrl() + '/?cfp=1';
   let count = 0;
   const email = async (kind, who, subject, title, lines) => {

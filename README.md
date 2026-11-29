@@ -38,15 +38,20 @@ sees (useful if a future model needs the numbers adjusted in `duoScreen()` in `p
 
 `database.rules.json` holds the database's security rules. After an update, install them from the
 app: **Admin > Database rules > Install** (it also says whether the installed rules are up to date).
-This needs `FIREBASE_SERVICE_ACCOUNT` (see Password resets below).
+This needs `FIREBASE_SERVICE_ACCOUNT` (see Password resets below). Install new rules after the new
+version of the app is live: a phone still running an older copy may show the red sync dot until the
+app is reopened.
 
 ## Things to know
 
 - Creating logins on the Admin page goes through the server (it needs `FIREBASE_SERVICE_ACCOUNT`).
   With that set up, switch off Firebase's public sign-up so nobody else can make accounts:
   Authentication > Settings > User actions > untick **Enable create (sign-up)**.
-- Picks lock at kickoff, in the app and in the database rules (the email job saves each game's
-  kickoff time).
+- Picks lock at kickoff, in the app and in the database rules. The scheduled job saves each game's kickoff
+  time every 15 minutes; that part only needs `PICKEM_DB_URL`, `PICKEM_API_KEY` and `PICKEM_MAILER_PASSWORD`,
+  so picks lock even before Gmail is set up.
+- **Standings** rank players by correct picks, then +/− (each pick adds the margin its team won by, or subtracts
+  the margin it lost by), then Pct. A game you don't pick earns nothing. The results emails rank the same way.
 - The weeks come from ESPN's calendar: preseason, Weeks 1-18, then Wild Card, Divisional,
   Conference Championship and Super Bowl. The Pro Bowl is skipped.
 - Preseason picks count only toward the **Preseason rankings** on Standings, and no emails or
@@ -133,6 +138,12 @@ The bracket logic is in `phone-app/cfp-core.js`, shared by the app and the email
 
 - **Databases:** create a new database (you're added to it) and switch between them on your Profile page.
 - **Players:** add, remove, rename (✎, moves all their picks and brackets), and reset a password (🔑).
+- **Pick privacy** (each database): off by default, so everyone sees all picks as soon as they're made. Turned on,
+  each player's picks stay hidden from the others until that game kicks off (the Scorecard shows 🔒 for a game
+  someone has picked). The database rules then refuse to send other players' picks, and the app gets them
+  from `/api/picks` instead (`netlify/functions/picks.mjs`), which leaves out games that haven't started. It
+  needs the latest database rules and the mailer settings (`PICKEM_MAILER_PASSWORD`); the switch checks both
+  before it turns on.
 - **Season archive:** save a season's final standings for good (they show under **Past seasons** on
   Standings for everyone), or download any season's standings as a CSV spreadsheet.
 - **Activity:** admin changes, password resets and manual sends from the last 6 months.
