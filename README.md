@@ -48,8 +48,19 @@ sees (useful if a future model needs the numbers adjusted in `duoScreen()` in `p
 
 ## On the phone
 
-- **Picks** shows how many picks you have left and when the next one locks; the Picks tab and the Home Screen
-  icon show the count too (the icon where the phone supports it).
+- **Learning the game:** a new player sees a short **How to play** card on Picks (and one on the CFP bracket).
+  The **?** at the top opens **How it works** any time: picking, locks, how standings are ranked, week winners,
+  pick privacy, and the bracket's scoring and tiebreaker.
+- **Picks** has two views, switched at the top and remembered: **One at a time** (each game's teams, ESPN's win
+  chance, and More stats folded below) and **All games** (the week as a list, open games first). Tapping a
+  team picks it; tapping the other team changes it (tapping your pick again doesn't clear it). **Matchup &
+  stats** on each open game in the list shows the details, with the teams to pick from. **Clear my picks for
+  this week** is at the bottom. When every open game is picked, a **You're all set** card says so.
+- Picks shows how many picks you have left and when the next one locks; the Picks tab and the Home Screen
+  icon show the count too (the icon where the phone supports it). Looking at another week shows a **Back to
+  this week** button. Kickoff times are in the phone's own time zone.
+- After a player's first picks, Picks offers reminders once (on iPhone Safari, it explains Add to Home Screen
+  first, which notifications need).
 - **Weeks:** tap the week's name for the whole season, or swipe sideways on Picks or the Scorecard.
 - **Scorecard:** one compact column per player, with the names pinned at the top while it scrolls.
 - **Standings:** arrows show who moved since before the latest week, and the **Season race** chart adds up
@@ -57,8 +68,11 @@ sees (useful if a future model needs the numbers adjusted in `duoScreen()` in `p
   Scorecard) to compare their picks with yours: how often you agree, and who was right when you didn't.
 - Picks arrive live: the app keeps a connection open to the database while it's on screen, so a pick shows
   up on everyone's phone as soon as it's made (with pick privacy on, it checks every 30 seconds instead).
+- Everything updates by itself; **pull down** at the top of a page to check again. A banner appears only when
+  something's wrong (offline, or ESPN can't be reached), with **Try again**.
 - The header scrolls away to just the tabs. A player without an email can tap **Skip for now** (they're asked
-  again after 30 days, and can add one on their Profile page).
+  again after 30 days, and can add one on their Profile page). The login screen has a **Show** button for the
+  password, and on Profile the password is asked for only when you change your email.
 
 ## Database rules
 
@@ -149,12 +163,14 @@ same logins and player list as the Pick'Em database. Its tabs:
 - **Live:** College Football Playoff games and games with a Top 25 team, with play-by-play. (The NFL
   Live tab stays NFL-only.)
 - **Top 25:** the committee's CFP ranking during the season, the AP Top 25 the rest of the year.
-- **Bracket:** before Selection Sunday, a projected bracket "if the season ended this week" from that
-  week's Top 25, with arrows to earlier weeks. Once ESPN lists all 12 teams, everyone gets an email
-  and a notification, and each player picks all 11 games plus a tiebreaker (title-game total), one
-  game at a time with each matchup's stats or on the full bracket. Brackets lock at the first
-  kickoff (in the database rules too) and stay hidden from other players until then.
-- **Leaderboard:** points, then most points still possible, then the closest tiebreaker.
+- **Bracket:** before Selection Sunday, a card explains the bracket challenge above a projected bracket "if
+  the season ended this week" from that week's Top 25, with arrows to earlier weeks. Once ESPN lists all 12
+  teams, everyone gets an email and a notification. Opening the bracket the first time shows how it works and
+  **Start my bracket**. Each player picks all 11 games, one at a time with each matchup's stats or on the full
+  bracket, with progress shown by round; the tiebreaker (title-game total) is the last step, and the bracket
+  is complete once it's in. On a phone, the full bracket has a round bar to get to the later rounds. Brackets
+  lock at the first kickoff (in the database rules too) and stay hidden from other players until then.
+- **Standings:** points, then most points still possible, then the closest tiebreaker.
 
 **Admin > College Football Playoff** turns the page on or off, picks the scoring (classic doubling
 1/2/4/8, flat, gentle ramp 1/2/3/5, upset bonus, or seed multiplier), and shows who has finished.
@@ -162,8 +178,13 @@ The bracket logic is in `phone-app/cfp-core.js`, shared by the app and the email
 
 ## Admin tools
 
-- **Databases:** create a new database (you're added to it) and switch between them on your Profile page.
-- **Players:** add, remove, rename (✎, moves all their picks and brackets), and reset a password (🔑).
+- **Leagues** (the app calls each database a league): create a new one (you're added to it) and switch between
+  them on your Profile page.
+- **Add a player:** one form creates their login (with an easy starting password, or type your own), gives it
+  access to the league and adds them to the players. **Copy login details** then copies a ready message with
+  the link, username, password and the iPhone Home Screen steps, to paste into a text or email. Someone who
+  already has a login (in another league) keeps their password.
+- **Players:** remove, rename (✎, moves all their picks and brackets), and reset a password (🔑).
 - **Pick privacy** (each database): off by default, so everyone sees all picks as soon as they're made. Turned on,
   each player's picks stay hidden from the others until that game kicks off (the Scorecard shows 🔒 for a game
   someone has picked). The database rules then refuse to send other players' picks, and the app gets them
