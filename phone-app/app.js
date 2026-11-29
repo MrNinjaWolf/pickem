@@ -231,11 +231,15 @@ function syncSend(method, path, body) {
     chip();
   }).catch(() => {});
 }
+/** Changes the database has just taken, for 15 seconds: a download that started before one was saved can arrive after
+ *  it, and would otherwise put the old pick back on screen until the next download. */
+const sentRecently = {};
+const recentOps = lg => (sentRecently[lg] = (sentRecently[lg] || []).filter(x => Date.now() - x.t < 15000));
 /** Sends queued changes in order. Offline: throws and keeps them. A change the database refuses is dropped. */
 async function sendOutbox(lg) {
   for (let ob = outbox(lg); ob.length; ob = outbox(lg)) {
     const op = ob[0];
-    try { await dbCall(op.method, cfg.url + '/leagues/' + encodeURIComponent(lg) + op.path, op.body); }
+    try { await dbCall(op.method, cfg.url + '/leagues/' + encodeURIComponent(lg) + op.path, op.body); recentOps(lg).push({op, t: Date.now()}); }
     catch (e) {
       if (e.status !== 400 && e.status !== 401 && e.status !== 403) throw e;
       toast("A change couldn't be saved, so it was undone");
@@ -268,6 +272,7 @@ function applyRemote(lg, names, sets, tree, hiddenTree) {
   for (const [w, byP] of Object.entries(hiddenTree || {}))
     for (const [p, ids] of Object.entries(byP || {}))
       for (const g of ids || []) hk[`${p}|${w}|${g}`] = true;
+  recentOps(lg).forEach(x => applyOp(names, rk, x.op));      // just saved, then still waiting to be sent
   outbox(lg).forEach(op => applyOp(names, rk, op));
   const rp = [...names].sort(cmp), setsChanged = JSON.stringify(sets) !== JSON.stringify(lgSettings);
   chip.bad = false;
@@ -451,7 +456,7 @@ async function recheckAccess() {                    // a request was refused: ha
 }
 async function enterLeague(id) {
   closeStream();
-  league = id; setLS('league', id);
+  league = id; setLS('league', id); autoView();
   profiles = lsl(id, 'profiles') || []; picks = lsl(id, 'picks') || {}; hidden = lsl(id, 'hidden') || {}; lgSettings = lsl(id, 'settings') || {};
   profile = myProfile();
   showScreen('app');
@@ -623,12 +628,13 @@ function pick(gid, abbr) {
   if (g.state !== 'pre' || Date.parse(g.date) <= Date.now()) { toast('Picks lock at kickoff'); return; }
   const k = pk(profile, gid);
   if (picks[k] === abbr) { toast(`${abbr} is your pick. Tap the other team to change it.`); return; }
-  const lastOne = !picks[k] && toPick().length === 1;
+  const lastOne = !picks[k] && toPick().length === 1, fromWizard = picksViewNow() === 'one';
   picks[k] = abbr;
+  if (lastOne) autoView();                             // all picked: Picks shows All games from here
   save();
   syncSend('PUT', `/picks/${wk()}/${encodeURIComponent(profile)}/${gid}`, abbr);
   render();
-  if (lastOne) allSetFx();
+  if (lastOne) { allSetFx(); if (fromWizard) showPicksTop(); }
 }
 function deleteProfile(name) {
   if (!isAdmin() || !name || !profiles.includes(name)) return;
@@ -733,7 +739,7 @@ function weekDates() {
 function setPeriod(i, dir) {
   if (i < 0 || i >= PERIODS.length || PERIODS[i] === period) return;
   period = PERIODS[i];
-  resetWizard(); animateList = true;
+  resetWizard(); autoView(); animateList = true;
   games = LS('games.' + wk()) || [];
   updateHeader();
   const m = $('#wkmid'); m.classList.remove('slide-l', 'slide-r'); void m.offsetWidth; m.classList.add(dir > 0 ? 'slide-l' : 'slide-r');
@@ -1059,10 +1065,15 @@ function miniStats(g, t) {
 }
 
 // ---------------------------------------------------------------- one game at a time
-let picksView = LS('picksView') === 'all' ? 'all' : 'one';   // the One at a time | All games switch (remembered)
+// The One at a time | All games switch. Picks opens on One at a time while there are games left to pick, and on
+// All games once they're all picked (finishing in One at a time switches over too). Switching by hand holds until
+// you leave Picks or change weeks. Once everything is picked, One at a time shows your picks game by game.
+let picksView = 'one', viewAuto = true;
+const picksViewNow = () => !viewAuto ? picksView : mine(profile) && toPick().length ? 'one' : 'all';
+const autoView = () => { viewAuto = true; };
 let animateList = true, justPicked = null, lastWz = null;   // list entrance, pop on the team just picked, wizard slide-in
-let wzPct = null, wzKey = null, wzBusy = false;
-const landing = new Set();                             // games that just went final: right picks pulse green, wrong ones shake        // the progress bar's last width and week; a pick being shown before the next game
+let wzPct = null, wzKey = null, wzBusy = false;        // the progress bar's last width and week; a pick being shown before the next game
+const landing = new Set();                             // games that just went final: right picks pulse green, wrong ones shake
 const skipped = new Set();            // games skipped for now
 const pickable = g => g.state === 'pre' && !(Date.parse(g.date) <= Date.now());
 const toPick = () => games.filter(g => pickable(g) && !picks[pk(profile, g.id)]);
@@ -1081,7 +1092,7 @@ function clearAll() {
     delete picks[pk(profile, g.id)];
     syncSend('DELETE', `/picks/${wk()}/${encodeURIComponent(profile)}/${g.id}`);
   }
-  save(); resetWizard(); render(); showPicksTop();
+  save(); resetWizard(); autoView(); render(); showPicksTop();
   toast('Picks cleared');
 }
 function kickoff(g) {
@@ -1166,6 +1177,100 @@ function renderWizard(list) {
     (d ? probBox(g, d) + moreStats(g, d) : statsWait(g)) +
     `<div class="wzfoot"><button type="button" class="btn alt" data-act="skip" data-g="${esc(g.id)}">Skip this game for now</button></div></div>` + clearLink();
   if (from !== pct) requestAnimationFrame(() => requestAnimationFrame(() => { const b = $('#games .wzbar span'); if (b) b.style.width = pct + '%'; }));
+}
+// ---------------------------------------------------------------- your picks, one game at a time (once they're all made)
+// A card per game, in kickoff order, to swipe through: your team ringed in gold, a countdown (and the other team to
+// switch to) before kickoff, the score while it's played, and a check or cross once it's final. It opens on the
+// game being played, else the next one to kick off. The dots underneath show each game's result.
+let rvAt = null, rvIds = [], rvTimer = 0, rvBusy = 0, rvTouch = false;
+function rvTeam(g, side, ab) {
+  const t = g[side], sel = ab === t.abbr, w = winner(g), can = pickable(g) && mine(profile);
+  const res = sel && g.state === 'post' && w && w !== 'TIE' ? (t.abbr === w ? 'ok' : 'bad') : '';
+  const tag = sel ? (res === 'ok' ? '\u2713 RIGHT' : res === 'bad' ? '\u2717 WRONG' : 'YOUR PICK') : can ? 'SWITCH' : '';
+  const cls = 'wzteam rvteam' + (sel ? ' sel' : ab ? ' other' : '') + (res ? ' ' + res : '') + (can && !sel ? ' alt' : '') + (justPicked === g.id + '|' + t.abbr ? ' pop' : '');
+  const tagName = can ? 'button' : 'div';
+  return `<${tagName}${can ? ' type="button"' : ''} class="${cls}" data-g="${esc(g.id)}" data-t="${esc(t.abbr)}"` +
+    (can ? ` aria-label="${sel ? esc(t.name) + ', your pick' : 'Switch your pick to ' + esc(t.name)}"` : '') + ` style="--c:${esc(t.color)};--fg:${contrast(t.color)}">` +
+    (t.logo ? `<img src="${esc(t.logo)}" alt="">` : '') + `<span class="ab">${esc(t.abbr)}</span><span class="nm">${esc(t.name)}</span>` +
+    (g.state === 'pre' ? `<span class="rec">${esc(t.rec || '\u2013')}</span>` : `<span class="rvsc">${t.score}</span>`) +
+    (tag ? `<span class="go">${tag}</span>` : '') + `</${tagName}>`;
+}
+function rvCard(g) {
+  const ab = picks[pk(profile, g.id)], d = g.state === 'pre' ? summaryOf(g) : null, t = Date.parse(g.date);
+  const stat = g.state === 'in' ? `<span class="rvlive">${esc(g.detail || 'Live')}</span>${g.sit && g.sit.dd ? ` \u2022 ${esc(g.sit.dd)}` : ''}`
+    : g.state === 'post' ? `<span class="rvfin">${esc(g.detail || 'Final')}</span>`
+    : `${esc(shortKick(g))}${g.tv ? ' \u2022 ' + esc(g.tv) : ''}${t > Date.now() ? ' \u2022 <b data-count="' + t + '" data-in="1"></b>' : ''}`;
+  const line = !ab ? `<p class="rvline">${pickable(g) ? 'No pick yet: tap a team.' : "You didn't pick this game."}</p>`
+    : g.state === 'pre' ? `<p class="rvline">${pickable(g) && mine(profile) ? 'Tap the other team to switch. Your pick locks at kickoff.' : 'Locked in.'}</p>`
+    : pickChip(g, ab);
+  return `<div class="rvstat">${stat}</div><div class="wzteams rvteams">${rvTeam(g, 'away', ab)}<div class="wzat" aria-label="at">@</div>${rvTeam(g, 'home', ab)}</div>` +
+    `<div class="rvfoot">${line}</div>` + (d ? probBox(g, d) : '') +
+    (pickable(g) ? `<button type="button" class="matchup" data-matchup="${esc(g.id)}">Matchup &amp; stats \u203A</button>` : '');
+}
+function renderReview() {
+  const list = [...games].sort(byDate), ids = list.map(g => g.id), box = $('#games');
+  $('#summary').innerHTML = '';
+  box.classList.remove('stagger');
+  let w = 0, l = 0, n = 0;
+  for (const g of list) { const o = outcome(profile, g); if (o !== 'N') n++; if (o === 'W') w++; if (o === 'L') l++; }
+  let rv = box.querySelector('.rv');
+  const fresh = !rv || rv.dataset.ids !== ids.join(',');
+  rvIds = ids;
+  if (fresh) {
+    if (!ids.includes(rvAt)) rvAt = (list.find(g => g.state === 'in') || list.find(g => g.state === 'pre') || list[0]).id;
+    box.innerHTML = `<div class="rv" data-ids="${esc(ids.join(','))}"><div class="rvhead"><b>Your picks, game by game</b><span class="rvrec"></span></div>` +
+      `<div class="rvnav"><button type="button" class="iconbtn" data-rv="-1" aria-label="Previous game">&#8249;</button><span class="rvpos" aria-live="polite"></span>` +
+      `<button type="button" class="iconbtn" data-rv="1" aria-label="Next game">&#8250;</button></div>` +
+      `<div class="rvtrack" tabindex="0" role="group" aria-label="Your picks, one game at a time. Swipe, or use the left and right arrow keys.">` +
+      list.map(g => `<section class="rvcard" data-g="${esc(g.id)}" aria-label="${esc(g.away.name)} at ${esc(g.home.name)}"></section>`).join('') +
+      `</div><div class="rvdots"></div></div><div class="rvclear"></div>`;
+    rv = box.querySelector('.rv');
+    const tr = rv.querySelector('.rvtrack');
+    tr.addEventListener('scroll', () => { rvBusy = Date.now(); clearTimeout(rvTimer); rvTimer = setTimeout(rvSettled, 90); }, {passive: true});
+    tr.addEventListener('touchstart', () => { rvTouch = true; }, {passive: true});
+    tr.addEventListener('touchend', () => { rvTouch = false; }, {passive: true});
+    tr.addEventListener('keydown', e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); rvGo(rvIds.indexOf(rvAt) + (e.key === 'ArrowLeft' ? -1 : 1)); } });
+  }
+  // fill in each card, or update only the ones that changed (so a swipe in progress isn't disturbed)
+  rv.querySelectorAll('.rvcard').forEach((c, i) => { const h = rvCard(list[i]); if (c.rvHtml !== h) { c.innerHTML = h; c.rvHtml = h; } });
+  rv.querySelector('.rvrec').textContent = `${n} of ${list.length} picked` + (w + l ? ` \u2022 ${w}-${l} so far` : '');
+  rv.querySelector('.rvdots').innerHTML = list.map((g, i) => { const o = outcome(profile, g);
+    return `<button type="button" class="rvdot${o === 'W' ? ' w' : o === 'L' ? ' l' : g.state === 'in' ? ' in' : ''}" data-rvdot="${i}" aria-label="Game ${i + 1}: ${esc(g.away.abbr)} at ${esc(g.home.abbr)}"></button>`; }).join('');
+  box.querySelector('.rvclear').innerHTML = clearLink();
+  if (fresh) { const tr = rv.querySelector('.rvtrack'); tr.scrollLeft = ids.indexOf(rvAt) * tr.clientWidth; } else rvSync();
+  rvMark(); tickCounts();
+  justPicked = null;
+}
+/** Puts the cards back on the game being shown (after the page was hidden, or the screen turned), unless you're swiping. */
+function rvSync() {
+  const tr = $('#games .rvtrack'), i = rvIds.indexOf(rvAt);
+  if (!tr || !tr.clientWidth || i < 0 || rvTouch || Date.now() - rvBusy < 250) return;
+  if (Math.abs(tr.scrollLeft - i * tr.clientWidth) > 2) tr.scrollLeft = i * tr.clientWidth;
+}
+addEventListener('resize', () => setTimeout(rvSync, 60));
+/** After a swipe settles: which game is showing. */
+function rvSettled() {
+  const tr = $('#games .rvtrack');
+  if (!tr || !tr.clientWidth) return;
+  const i = Math.max(0, Math.min(rvIds.length - 1, Math.round(tr.scrollLeft / tr.clientWidth)));
+  if (rvIds[i] !== rvAt) { rvAt = rvIds[i]; rvMark(); }
+}
+function rvGo(i) {
+  const tr = $('#games .rvtrack');
+  if (!tr || i < 0 || i >= rvIds.length) return;
+  rvAt = rvIds[i]; rvMark();
+  tr.scrollTo({left: i * tr.clientWidth, behavior: reduced() ? 'auto' : 'smooth'});
+}
+/** The position ("3 of 16"), the current dot, the arrows at either end, and stats for this game and its neighbors. */
+function rvMark() {
+  const i = rvIds.indexOf(rvAt), rv = $('#games .rv');
+  if (!rv || i < 0) return;
+  rv.querySelector('.rvpos').textContent = `${i + 1} of ${rvIds.length}`;
+  rv.querySelectorAll('.rvdot').forEach((d, j) => { d.classList.toggle('on', j === i); d.setAttribute('aria-current', String(j === i)); });
+  rv.querySelector('[data-rv="-1"]').disabled = i === 0; rv.querySelector('[data-rv="1"]').disabled = i === rvIds.length - 1;
+  const card = rv.querySelectorAll('.rvcard')[i], tr = rv.querySelector('.rvtrack');   // as tall as the game showing
+  if (card && card.offsetHeight) tr.style.height = card.offsetHeight + 'px';
+  for (const j of [i, i + 1, i - 1]) { const g = games.find(x => x.id === rvIds[j]); if (g) loadSummary(g); }
 }
 /** One game's matchup and stats (from All games), with its teams to pick from. */
 function matchupHtml(g) {
@@ -1268,15 +1373,17 @@ function renderPicks() {
       (lgSettings.hidePicks ? " Nobody else sees your picks until each game kicks off." : '')
     : myProfile() ? `You're looking at ${esc(profile)}'s picks. You can only pick for yourself.`
     : "Your name isn't on the list yet, so you can't make picks. Ask your league's administrator to add you.";
-  $('#viewsw').classList.toggle('hide', !own || !openNow.length || isDuo);
-  $('#viewsw').querySelectorAll('[data-view]').forEach(b => { const on = b.dataset.view === picksView; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); });
+  const view = picksViewNow();
+  $('#viewsw').classList.toggle('hide', !own || !games.length || isDuo);
+  $('#viewsw').querySelectorAll('[data-view]').forEach(b => { const on = b.dataset.view === view; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); });
   renderAllSet();
   if (isDuo) { renderPicksDuo(hint); return; }
-  if (own && picksView === 'one') {
+  if (own && view === 'one') {
     const open = toPick().filter(g => !skipped.has(g.id));
     const fi = wzFirst ? open.findIndex(g => g.id === wzFirst) : -1;
     if (fi > 0) open.unshift(open.splice(fi, 1)[0]);
     if (open.length) { renderWizard(open); return; }
+    if (!toPick().length && games.length) { renderReview(); return; }   // all picked: your picks, game by game
   }
   renderList(hint);
   restoreAnchor(anchor);
@@ -1285,7 +1392,7 @@ function renderPicks() {
 function renderList(hint) {
   let made = 0, w = 0, l = 0, pend = 0;
   games.forEach(g => { const o = outcome(profile, g); if (o !== 'N') made++; if (o === 'W') w++; if (o === 'L') l++; if (o === 'P') pend++; });
-  const own = mine(profile), skippedLeft = own && picksView === 'one' ? toPick().filter(g => skipped.has(g.id)).length : 0;
+  const own = mine(profile), skippedLeft = own && picksViewNow() === 'one' ? toPick().filter(g => skipped.has(g.id)).length : 0;
   loadSummaries(games);
   $('#summary').innerHTML = (skippedLeft ? `<div class="pnote skipnote">You skipped ${skippedLeft} game${skippedLeft === 1 ? '' : 's'}. <button type="button" class="linkbtn" data-act="unskip">Pick ${skippedLeft === 1 ? 'it' : 'them'} now</button></div>` : '') +
     `<b>Your picks</b><div class="stats"><span class="stat">${made}/${games.length} <i>picked</i></span>` +
@@ -1787,6 +1894,7 @@ function showTab(t) {
   $('#weeknav').classList.toggle('collapsed', t === 'live' || t === 'admin' || t === 'prof');
   moveTabIndicator();
   if (t === 'stand' || t === 'score') animTables();
+  if (t === 'picks') requestAnimationFrame(rvSync);
   if (t === 'stand') { standArrive = true; setTimeout(standArrival); }
   if (t === 'stand') { loadSeason(false); loadArchives(); }
   if (t === 'admin') { if (!$('#nupass').value) $('#nupass').value = newPassword(); renderAdmin(); loadCfpAdmin(); loadArchives(); checkRules(false); loadEmails(); loadMailLog(); loadNotifySettings(); loadActivity(); if (Date.now() - live.at > 60000) loadLive(); }
@@ -2445,7 +2553,10 @@ function countText(ms) {
   const s = Math.floor(ms / 1000), d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
   return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m ${String(s % 60).padStart(2, '0')}s`;
 }
-setInterval(() => document.querySelectorAll('[data-count]').forEach(el => { el.textContent = countText(+el.dataset.count - Date.now()); }), 1000);
+function tickCounts() {
+  document.querySelectorAll('[data-count]').forEach(el => { const ms = +el.dataset.count - Date.now(); el.textContent = (el.dataset.in && ms > 0 ? 'in ' : '') + countText(ms); });
+}
+setInterval(tickCounts, 1000);
 /** Nothing being played: a countdown to the next kickoff, what's coming up, and the latest results. */
 function liveEmpty(list, none, ranked) {
   const up = list.filter(g => g.state === 'pre' && Date.parse(g.date) > Date.now()).sort(byDate);
@@ -3096,6 +3207,15 @@ $('#games').addEventListener('click', e => {
   }
   const mu = e.target.closest('[data-matchup]');
   if (mu) { openMatchup(mu.dataset.matchup); return; }
+  const rvb = e.target.closest('[data-rv]'); if (rvb) { rvGo(rvIds.indexOf(rvAt) + +rvb.dataset.rv); return; }
+  const rvd = e.target.closest('[data-rvdot]'); if (rvd) { rvGo(+rvd.dataset.rvdot); return; }
+  const rt = e.target.closest('.rvteam');
+  if (rt) {                                            // your picks, game by game: switch to the other team (before kickoff)
+    if (rt.tagName !== 'BUTTON' || rt.classList.contains('sel')) return;
+    justPicked = rt.dataset.g + '|' + rt.dataset.t;
+    pick(rt.dataset.g, rt.dataset.t);
+    return;
+  }
   const dr = e.target.closest('[data-dg]');
   if (dr) { duoSel = dr.dataset.dg; renderPicks(); return; }
   const b = e.target.closest('.team, .wzteam');
@@ -3145,8 +3265,8 @@ $('#helpbtn').onclick = () => openHelp(mode === 'cfp' ? 'cfp' : '');
 $('#stnote').addEventListener('click', e => { const h = e.target.closest('[data-help]'); if (h) openHelp(h.dataset.help); });
 $('#viewsw').addEventListener('click', e => {
   const v = e.target.closest('[data-view]');
-  if (!v || v.dataset.view === picksView) return;
-  picksView = v.dataset.view; setLS('picksView', picksView);
+  if (!v || v.dataset.view === picksViewNow()) return;
+  picksView = v.dataset.view; viewAuto = false;
   resetWizard(); animateList = true; renderPicks(); showPicksTop();
 });
 $('#games').addEventListener('toggle', e => { if (e.target.matches && e.target.matches('details.more')) setLS('moreStats', e.target.open); }, true);
@@ -3320,7 +3440,7 @@ setInterval(() => {                                   // CFP page: live bracket 
   const busyDay = cfp.br && cfp.br.games.some(g => g.state === 'in' || (g.state === 'pre' && Math.abs(Date.parse(g.date) - Date.now()) < 3 * 3600e3));
   if (busyDay || Date.now() - cfp.at > 600000) loadCfp(true);
 }, 60000);
-$('#t-picks').onclick = () => { resetWizard(); animateList = true; renderPicks(); showTab('picks'); };
+$('#t-picks').onclick = () => { resetWizard(); autoView(); animateList = true; renderPicks(); showTab('picks'); };
 $('#t-score').onclick = () => showTab('score');
 $('#t-stand').onclick = () => showTab('stand');
 $('#sttitle').addEventListener('change', e => {
