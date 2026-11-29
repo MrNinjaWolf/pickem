@@ -7,6 +7,7 @@
 //   Semifinal    s1: q1 v q2  s2: q3 v q4
 //   Final        f:  s1 v s2
 // ESPN lists each playoff team with its seed (curatedRank) in these games.
+import {teamLogo, teamColor} from './pickem-core.js';
 
 export const ESPN_CFB = 'https://site.api.espn.com/apis/site/v2/sports/football/college-football';
 export const SLOTS = {
@@ -52,8 +53,8 @@ export function playoffGames(events) {
       teams: (c.competitors || []).map(x => {
         const t = x.team || {}, seed = (x.curatedRank || {}).current;
         const known = !!t.id && +t.id > 0 && !/^tbd$/i.test(t.displayName || t.abbreviation || '');
-        return known ? {id: String(t.id), abbr: t.abbreviation || '', name: t.shortDisplayName || t.displayName || '', logo: t.logo || '',
-          color: t.color ? '#' + t.color : '#334155', seed: seed >= 1 && seed <= 12 ? seed : null, score: parseInt(x.score, 10) || 0, home: x.homeAway === 'home'} : null;
+        return known ? {id: String(t.id), abbr: t.abbreviation || '', name: t.shortDisplayName || t.displayName || '', logo: teamLogo(t.logo),
+          color: teamColor(t.color, t.alternateColor, '#334155'), seed: seed >= 1 && seed <= 12 ? seed : null, score: parseInt(x.score, 10) || 0, home: x.homeAway === 'home'} : null;
       }).filter(Boolean)});
   }
   return out.sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
@@ -159,7 +160,7 @@ export function confLeadersFrom(standings) {
       const t = e.team || {}, st = {};
       for (const x of e.stats || []) if (!(x.name in st)) st[x.name] = x.displayValue;   // the first block is the overall record
       const [w, l] = String(st.overall || '0-0').split('-').map(Number), pct = w + l ? w / (w + l) : 0, diff = parseInt(st.pointDifferential, 10) || 0;
-      const logo = ((t.logos || [])[0] || {}).href || '';
+      const logo = teamLogo(((t.logos || [])[0] || {}).href || '');
       const cand = {id: String(t.id), abbr: t.abbreviation || '', name: t.location || t.shortDisplayName || t.displayName || '', logo, color: '#334155', rank: null, rec: st.overall || '', conf: me.name, pct, diff};
       const cur = best[me.key];
       if (isConference(me) && (!cur || pct > cur.pct || (pct === cur.pct && diff > cur.diff))) best[me.key] = cand;
@@ -172,8 +173,8 @@ export function confLeadersFrom(standings) {
 
 /** A ranking entry as a bracket team. */
 export function rankedTeam(r) {
-  const t = r.team || {}, logo = ((t.logos || []).find(l => (l.rel || []).includes('default')) || (t.logos || [])[0] || {}).href || '';
-  return {id: String(t.id), abbr: t.abbreviation || '', name: t.location || t.nickname || t.name || '', logo, color: t.color ? '#' + t.color : '#334155', rank: r.current, rec: r.recordSummary || ''};
+  const t = r.team || {}, logo = teamLogo(((t.logos || []).find(l => (l.rel || []).includes('default')) || (t.logos || [])[0] || {}).href || '');
+  return {id: String(t.id), abbr: t.abbreviation || '', name: t.location || t.nickname || t.name || '', logo, color: teamColor(t.color, t.alternateColor, '#334155'), rank: r.current, rec: r.recordSummary || ''};
 }
 
 /** The projected field from a Top 25: {field: [12 teams with seed, conf, auto], out: [next four], bumped, champs}.
