@@ -769,6 +769,45 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none}
 .wzteam:focus-visible,.team:focus-visible,.lcard:focus-visible{outline-offset:3px}
 /* numbers line up in columns */
 .sc,.lsc,.rec,.stat,.cnt,.tile b,td,.cd{font-variant-numeric:tabular-nums}
+/* ---------- Picks > One at a time once everything is picked: your picks, game by game */
+.rv{padding:6px 12px 4px}
+.rvhead{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:0 4px}
+.rvhead b{font-size:17px}
+.rvrec{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+.rvnav{display:flex;align-items:center;justify-content:space-between;margin:10px 0 8px}
+.rvnav .iconbtn{width:42px;height:42px}
+.rvnav .iconbtn:disabled{opacity:.3}
+.rvpos{font-weight:800;font-size:14px;font-variant-numeric:tabular-nums}
+.rvtrack{display:flex;align-items:flex-start;overflow-x:auto;overflow-y:hidden;transition:height .3s var(--ease);scroll-snap-type:x mandatory;scrollbar-width:none;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;margin:0 -12px;outline-offset:-2px}
+.rvtrack::-webkit-scrollbar{display:none}
+.rvcard{flex:0 0 100%;min-width:0;scroll-snap-align:center;scroll-snap-stop:always;padding:2px 14px 6px}
+.rvstat{text-align:center;font-size:13px;color:var(--muted);margin:0 0 10px;font-variant-numeric:tabular-nums}
+.rvstat b{color:var(--text)}
+.rvlive{color:var(--bad);font-weight:800}
+.rvlive::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--bad);margin-right:6px;vertical-align:1px;animation:livePing 1.6s ease-out infinite}
+.rvfin{color:var(--green);font-weight:800}
+.rvteam .rvsc{font-size:34px;font-weight:800;margin-top:4px;font-variant-numeric:tabular-nums}
+.rvteam.other{opacity:.5;filter:saturate(.55)}
+.rvteam.sel{box-shadow:0 0 0 3px var(--gold),0 0 30px color-mix(in srgb,var(--c) 55%,transparent),var(--shadow)}
+.rvteam.sel .go{background:var(--gold);color:#2a1d00}
+.rvteam.ok{box-shadow:0 0 0 3px var(--green),0 0 26px rgba(52,211,153,.3),var(--shadow)}
+.rvteam.ok .go{background:var(--green);color:#04261a}
+.rvteam.bad{box-shadow:0 0 0 3px var(--bad),var(--shadow)}
+.rvteam.bad .go{background:var(--bad);color:#3b0909}
+.rvteam.alt .go{background:transparent;color:var(--text);border:1px solid rgba(255,255,255,.35)}
+.rvteam.alt{opacity:.75;filter:none}
+.rvteam.pop{animation:pickWin .42s var(--spring)}
+div.rvteam{cursor:default}
+div.rvteam:active{transform:none;box-shadow:inherit}
+.rvfoot{text-align:center;margin-top:12px}
+.rvline{margin:0;font-size:13px;color:var(--muted)}
+.rvcard .probbox{margin-top:12px}
+.rvcard .matchup{display:block;margin:10px auto 0;border:0;background:none;color:var(--gold);font-weight:700;font-size:14px;padding:8px 12px}
+.rvdots{display:flex;justify-content:center;flex-wrap:wrap;gap:6px;margin:14px 0 4px}
+.rvdot{width:8px;height:8px;border-radius:4px;border:0;padding:0;background:var(--surface3);transition:width .25s var(--ease),background .2s}
+.rvdot.w{background:var(--green)}.rvdot.l{background:var(--bad)}.rvdot.in{background:var(--bad);animation:livePing 1.6s ease-out infinite}
+.rvdot.on{width:22px}
+.rvdot.on:not(.w):not(.l):not(.in){background:var(--gold)}
 /* Reduce Motion: nothing slides, springs or keeps pulsing; things fade in instead */
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{animation-iteration-count:1!important;scroll-behavior:auto!important}

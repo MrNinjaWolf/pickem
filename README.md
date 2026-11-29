@@ -51,11 +51,18 @@ sees (useful if a future model needs the numbers adjusted in `duoScreen()` in `p
 - **Learning the game:** a new player sees a short **How to play** card on Picks (and one on the CFP bracket).
   The **?** at the top opens **How it works** any time: picking, locks, how standings are ranked, week winners,
   pick privacy, and the bracket's scoring and tiebreaker.
-- **Picks** has two views, switched at the top and remembered: **One at a time** (each game's teams, ESPN's win
-  chance, and More stats folded below) and **All games** (the week as a list, open games first). Tapping a
-  team picks it; tapping the other team changes it (tapping your pick again doesn't clear it). **Matchup &
-  stats** on each open game in the list shows the details, with the teams to pick from. **Clear my picks for
-  this week** is at the bottom. When every open game is picked, a **You're all set** card says so.
+- **Picks** has two views, switched at the top: **One at a time** (each game's teams, ESPN's win chance, and More
+  stats folded below) and **All games** (the week as a list, open games first). Picks opens on One at a time while
+  there are games left to pick, and on All games once they're all picked; finishing your picks in One at a time
+  switches to All games. A view chosen by hand holds until you leave Picks or change weeks. Tapping a team picks
+  it; tapping the other team changes it (tapping your pick again doesn't clear it). **Matchup & stats** on each
+  open game in the list shows the details, with the teams to pick from. **Clear my picks for this week** is at the
+  bottom. When every open game is picked, a **You're all set** card says so.
+- Once everything is picked (and for past weeks), **One at a time** shows **your picks, game by game**: a card per
+  game in kickoff order to swipe through (or use the arrows or the dots). Your team is ringed in gold; before
+  kickoff there's a countdown, ESPN's win chance and a **Switch** to the other team; during the game the score and
+  whether your pick is winning; after it, a ✓ or ✗. It opens on the game being played, else the next to kick off,
+  and the dots underneath show each game's result.
 - Picks shows how many picks you have left and when the next one locks; the Picks tab and the Home Screen
   icon show the count too (the icon where the phone supports it). Looking at another week shows a **Back to
   this week** button. Kickoff times are in the phone's own time zone.
