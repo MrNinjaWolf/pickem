@@ -63,9 +63,10 @@ sees (useful if a future model needs the numbers adjusted in `duoScreen()` in `p
   first, which notifications need).
 - **Weeks:** tap the week's name for the whole season, or swipe sideways on Picks or the Scorecard.
 - **Scorecard:** one compact column per player, with the names pinned at the top while it scrolls.
-- **Standings:** arrows show who moved since before the latest week, and the **Season race** chart adds up
-  everyone's correct picks week by week (tap it for each player's total). Tap a player's name (here or on the
-  Scorecard) to compare their picks with yours: how often you agree, and who was right when you didn't.
+- **Standings:** a line at the top says how the league ranks (see below). Arrows show who moved since before
+  the latest week, and the **Season race** chart follows everyone's ranking number week by week (tap it for each
+  player's number). Tap a player's name (here or on the Scorecard) to compare their picks with yours: how often
+  you agree, and who was right when you didn't.
 - Picks arrive live: the app keeps a connection open to the database while it's on screen, so a pick shows
   up on everyone's phone as soon as it's made (with pick privacy on, it checks every 30 seconds instead).
 - Everything updates by itself; **pull down** at the top of a page to check again. A banner appears only when
@@ -90,8 +91,23 @@ app is reopened.
 - Picks lock at kickoff, in the app and in the database rules. The scheduled job saves each game's kickoff
   time every 15 minutes; that part only needs `PICKEM_DB_URL`, `PICKEM_API_KEY` and `PICKEM_MAILER_PASSWORD`,
   so picks lock even before Gmail is set up.
-- **Standings** rank players by correct picks, then +/− (each pick adds the margin its team won by, or subtracts
-  the margin it lost by), then Pct. A game you don't pick earns nothing. The results emails rank the same way.
+- **Standings** rank the way each league chooses (**Admin > Standings**), so players who join late aren't
+  punished for the weeks they missed. The app, the results emails, the season archive and the CSV all use it:
+  - **Pct since joining** (the default): correct picks ÷ the games played since the player's first week.
+    Weeks before then don't count (they show — on Standings); a skipped game, or a forgotten week, counts as a
+    miss, so skipping hard games doesn't help. A player needs 3 weeks to be ranked (1-8, your choice; early in
+    the season, as many weeks as anyone has). Ties go to +/− per game, then more correct picks.
+  - **Fill in weeks before joining:** correct picks, with each week before a player joined counted as that
+    week's league average (rounded) or lowest score, among the players who picked that week (shown in italics).
+  - **Drop worst weeks:** correct picks, leaving out each player's 1-8 worst finished weeks (crossed out). A
+    missed week counts as 0, so it's left out first.
+  - **Total correct picks:** the most correct picks for the season; a missed week counts as 0.
+
+  For the last three, ties go to +/− (each pick adds the margin its team won by, or subtracts the margin it lost
+  by), then Pct. A player joins in the first week they pick anything; under **When each player joined** you can
+  choose another week for someone (an earlier week makes the weeks they missed count). Changing the ranking
+  re-ranks the whole season at once; weekly winners, perfect weeks and streaks are the same either way. Saving it
+  needs the latest database rules. Preseason rankings always go by correct picks.
 - The weeks come from ESPN's calendar: preseason, Weeks 1-18, then Wild Card, Divisional,
   Conference Championship and Super Bowl. The Pro Bowl is skipped.
 - Preseason picks count only toward the **Preseason rankings** on Standings, and no emails or
@@ -191,8 +207,11 @@ The bracket logic is in `phone-app/cfp-core.js`, shared by the app and the email
   from `/api/picks` instead (`netlify/functions/picks.mjs`), which leaves out games that haven't started. It
   needs the latest database rules and the mailer settings (`PICKEM_MAILER_PASSWORD`); the switch checks both
   before it turns on.
+- **Standings:** how this league ranks players for the season, and the week each player joined (see
+  Things to know).
 - **Season archive:** save a season's final standings for good (they show under **Past seasons** on
-  Standings for everyone), or download any season's standings as a CSV spreadsheet.
+  Standings for everyone, with how that season was ranked), or download any season's standings as a CSV
+  spreadsheet.
 - **Activity:** admin changes, password resets and manual sends from the last 6 months.
 - The scheduled job tidies up once a day: records for weeks over 60 days old, used or expired
   reset links, and activity older than 6 months.

@@ -1,6 +1,6 @@
 // NFL Pick'Em web app. Loaded by index.html as a module; the logic shared with the email job is in pickem-core.js.
 import {ESPN_NFL, periodsFrom, periodOrder as order, weekOrder, isPreKey as isPre, weekLabel, parseGame, winner, byDate, weekIsFinal,
-  computeStandings as standingsOf, sameRank, ranks, fmtPct, fmtDiff} from './pickem-core.js';
+  computeStandings as standingsOf, ranks, fmtPct, fmtDiff, fmtScore, readRanking, RANK_DEFAULT} from './pickem-core.js';
 const $ = s => document.querySelector(s);
 const ESPN = ESPN_NFL + '/scoreboard';
 const DOMAIN = '@pickem.app';
@@ -811,6 +811,67 @@ async function savePickPrivacy() {
   }
   box.disabled = false;
 }
+/** Admin > Standings: how this league ranks players (pickem-core.js has the rules), and the week each player joined,
+ *  which Pct since joining and Fill in use. Saved in /leagues/<db>/settings as rank {mode, min, fill, drop} and
+ *  start {name: week key}. Edits in progress aren't overwritten when the settings refresh. */
+let rkEdit = null;                                  // the league whose Standings box has unsaved changes
+const rkMode = () => (document.querySelector('[name=rkmode]:checked') || {}).value || RANK_DEFAULT.mode;
+function firstPickWeeks() {                         // {name: the first week this season (not the preseason) with a pick}
+  const out = {};
+  for (const k of Object.keys(picks)) {
+    const [p, w] = k.split('|');
+    if (!w || !w.startsWith(season + '-') || isPre(w)) continue;
+    if (!out[p] || weekOrder(w) < weekOrder(out[p])) out[p] = w;
+  }
+  return out;
+}
+function renderRanking() {
+  if (!isAdmin()) return;
+  $('#rklg').textContent = league;
+  if (rkEdit === league) return;
+  rkEdit = null;
+  const rk = ranking(), nums = (sel, v) => { sel.innerHTML = [1, 2, 3, 4, 5, 6, 7, 8].map(n => `<option value="${n}"${n === v ? ' selected' : ''}>${n}</option>`).join(''); };
+  nums($('#rkmin'), rk.min); nums($('#rkdrop'), rk.drop);
+  $('#rkfill').value = rk.fill;
+  document.querySelectorAll('[name=rkmode]').forEach(r => { r.checked = r.value === rk.mode; });
+  const first = firstPickWeeks(), keyOf = p => `${season}-${p.type}-${p.week}`, last = Math.max(weekOrder(wk()), ...Object.values(rk.start).map(weekOrder));
+  const weeks = PERIODS.filter(p => !p.pre && (offseason || weekOrder(keyOf(p)) <= last));
+  $('#rkjoinlist').innerHTML = profiles.map(p => {
+    const set = rk.start[p] && rk.start[p].startsWith(season + '-') ? rk.start[p] : '';
+    const auto = first[p] ? `Auto (${(weeks.find(x => keyOf(x) === first[p]) || {label: weekLabel(first[p])}).label})` : 'Auto (no picks yet)';
+    return `<li><span class="nm">${esc(p)}</span><select data-join="${esc(p)}" aria-label="Week ${esc(p)} joined"><option value="">${esc(auto)}</option>` +
+      weeks.map(x => `<option value="${keyOf(x)}"${keyOf(x) === set ? ' selected' : ''}>${esc(x.label)}</option>`).join('') + '</select></li>';
+  }).join('') || '<li class="muted">No players yet.</li>';
+  showRankParts();
+}
+function showRankParts() { $('#rkjoin').classList.toggle('hide', !['pct', 'fill'].includes(rkMode())); }
+function rankChanged(e) {
+  rkEdit = league; $('#rkmsg').textContent = '';
+  const opt = e.target.closest('.rkopt');                         // choosing a number picks that way of ranking too
+  if (opt && e.target.tagName === 'SELECT') opt.querySelector('[name=rkmode]').checked = true;
+  showRankParts();
+}
+async function saveRanking() {
+  const m = $('#rkmsg'), lg = league, b = $('#rksave');
+  const rank = {mode: rkMode(), min: +$('#rkmin').value || RANK_DEFAULT.min, fill: $('#rkfill').value === 'low' ? 'low' : 'avg', drop: +$('#rkdrop').value || RANK_DEFAULT.drop};
+  const start = {};                                 // this season's choices only: older ones no longer apply
+  document.querySelectorAll('[data-join]').forEach(sel => { if (sel.value) start[sel.dataset.join] = sel.value; });
+  const has = Object.keys(start).length;
+  m.classList.remove('ok'); m.textContent = 'Saving\u2026'; b.disabled = true;
+  try {
+    try { await dbCall('PATCH', dbBase() + '/settings', {rank, start: has ? start : null}); }
+    catch (e) { throw new Error(e.status >= 400 && e.status < 500 ? 'The database refused the change. Install the latest database rules (above), then try again.' : friendly(e)); }
+    const next = {...lgSettings, rank};
+    if (has) next.start = start; else delete next.start;
+    if (lg === league) { lgSettings = next; setlsl(lg, 'settings', next); }
+    rkEdit = null;
+    const how = rankShort(readRanking(next));
+    m.classList.add('ok'); m.textContent = `Saved. ${how}.`;
+    adminLog(`Changed how ${lg} ranks the standings: ${how}${has ? ` (join weeks set for ${Object.keys(start).join(', ')})` : ''}`);
+    render(); renderRanking();
+  } catch (e) { m.textContent = e.message; }
+  b.disabled = false;
+}
 async function renamePlayer(from) {
   const to = clean(prompt(`New name for "${from}" (use their username so they can pick for it):`, from) || '');
   if (!to || to === from) return;
@@ -907,6 +968,7 @@ function renderAdmin() {
   if (!isAdmin()) return;
   $('#nulg').textContent = league; $('#nulg2').textContent = league; $('#dbcur').textContent = league; $('#pvlg').textContent = league;
   if (!$('#pv-hide').disabled) $('#pv-hide').checked = !!lgSettings.hidePicks;     // not while it's being saved
+  renderRanking();
   $('#plist').innerHTML = profiles.length ? profiles.map((p, i) =>
     `<li style="animation-delay:${i * 30}ms"><span class="av">${esc(p.charAt(0).toUpperCase())}</span><span class="nm">${esc(p)}${mine(p) ? ' <span class="you">(you)</span>' : ''}</span>` +
     (/^[a-z0-9_-]+$/.test(p.toLowerCase()) && !mine(p) ? `<button type="button" class="x key" data-pw="${esc(p)}" aria-label="Reset password for ${esc(p)}" title="Reset password">&#128273;</button>` : '') +
@@ -1263,83 +1325,134 @@ let seasonBusy = false, lastSeason = 0;
 
 const diffCls = s => s.d > 0 ? 'pos' : s.d < 0 ? 'neg' : '';
 
-/** Season standings from the picks and each week's results, in rank order (ranking rules in pickem-core.js). */
+/** Season standings from the picks and each week's results, in rank order: ranked the way this league chose
+ *  (Admin > Standings; the rules are in pickem-core.js). The preseason always ranks by correct picks. */
 const weekGames = key => key === wk() ? games : (LS('games.' + key) || []);
-const computeStandings = weeks => standingsOf(profiles, weeks, weekGames, (p, key, id) => picks[`${p}|${key}|${id}`]);
+const ranking = () => readRanking(lgSettings);
+const computeStandings = (weeks, rk = ranking()) => standingsOf(profiles, weeks, weekGames, (p, key, id) => picks[`${p}|${key}|${id}`], rk);
+/** The ranking with every player's join week fixed to the one the whole season gives, for standings part way through
+ *  the season (the arrows and the race), so a player who joins later is treated the same way all along. */
+const pinned = (rk, st) => ({...rk, start: {...rk.start, ...Object.fromEntries(st.filter(s => s.join).map(s => [s.p, s.join]))}});
 /** Each player's place before the latest week with results: {name: rank}, and that week's key (for the arrows). */
-function placesBefore(weeks) {
+function placesBefore(weeks, rk) {
   const latest = weeks.filter(k => weekGames(k).some(g => g.state === 'post')).at(-1), i = weeks.indexOf(latest);
   if (i < 1) return null;
-  const before = computeStandings(weeks.slice(0, i)).st;
+  const before = computeStandings(weeks.slice(0, i), rk).st;
   if (!before.some(s => s.c + s.l)) return null;
   const r = ranks(before), out = {};
-  before.forEach((s, j) => { if (s.c + s.l) out[s.p] = r[j]; });
+  before.forEach((s, j) => { if (s.c + s.l && r[j]) out[s.p] = r[j]; });
   return {key: latest, rank: out};
 }
+/** How each ranking is explained (Standings, How it works, Admin, the archive and the CSV). */
+const fillWord = rk => rk.fill === 'low' ? 'lowest score' : 'league average';
+const dropWord = rk => `${rk.drop} worst week${rk.drop === 1 ? '' : 's'}`;
+const rankShort = rk => ({pct: 'Ranked by Pct since joining', fill: `Ranked by points, with weeks before joining filled in at that week's ${fillWord(rk)}`,
+  drop: `Ranked by points, leaving out each player's ${dropWord(rk)}`}[rk.mode] || 'Ranked by correct picks');
+function rankNote(rk, need) {
+  if (rk.mode === 'pct') return 'Ranked by Pct since joining: correct picks \u00F7 games played since each player\'s first week. Skipped games count as misses, and \u2014 marks weeks before a player joined.' +
+    (need > 1 ? ` Players need ${need} weeks to be ranked.` : '');
+  if (rk.mode === 'fill') return `Ranked by points: correct picks, with each week before a player joined filled in (in italics) at that week's ${fillWord(rk)}.`;
+  if (rk.mode === 'drop') return `Ranked by points: correct picks, leaving out each player's ${dropWord(rk)} (crossed out).`;
+  return 'Ranked by correct picks. The week columns show each week\'s correct picks.';
+}
+/** One sentence for the How to play card. */
+const seasonRule = rk => ({pct: 'The season goes to the best Pct: the share of games you get right from the week you join.',
+  fill: `The season goes to the most points. Weeks before you joined count as that week's ${fillWord(rk)}.`,
+  drop: `The season goes to the most points, leaving out your ${dropWord(rk)}.`}[rk.mode] || 'The season goes to the most points.');
+function rankHelp(rk) {
+  const tie = 'A tie goes to +/\u2212: each pick adds the points its team won by, or subtracts the points it lost by.';
+  if (rk.mode === 'pct') return `Players are ranked by Pct since joining: correct picks divided by the games played since their first week, so joining late doesn't hurt. A game you skip, or a week you forget, counts as a miss. You need ${rk.min} week${rk.min === 1 ? '' : 's'} to be ranked (fewer early in the season). ${tie.replace('+/\u2212', '+/\u2212 per game')}`;
+  if (rk.mode === 'fill') return `Players are ranked by points: one for each correct pick. Each week before you joined counts as that week's ${fillWord(rk)}, so joining late doesn't hurt much. A week you forget after joining counts as 0. ${tie} Then Pct.`;
+  if (rk.mode === 'drop') return `Players are ranked by points: one for each correct pick, leaving out your ${dropWord(rk)}. A missed week counts as 0, so it's left out first. ${tie} Then Pct.`;
+  return `Players are ranked by correct picks for the season. A missed week counts as 0. ${tie} Then Pct, the share of your picks that were right.`;
+}
+/** A week's cell on Standings: the correct picks, or how the ranking treated that week. */
+function weekCell(s, i, rk) {
+  const v = s.by[i], t = s.tag[i];
+  if (v === null) return '<td>\u2014</td>';
+  if (t === 'out') return `<td class="wout" title="Before joining: not counted">\u2014<span class="sr">before joining, not counted</span></td>`;
+  if (t === 'fill') return `<td class="wfill" title="Filled in: that week's ${esc(fillWord(rk))}">${s.wk[i]}<span class="sr"> filled in</span></td>`;
+  if (t === 'drop') return `<td class="wdrop" title="Left out: one of the worst weeks"><s>${v}</s><span class="sr"> left out</span></td>`;
+  return `<td>${v}</td>`;
+}
 function renderStandings() {
-  const weeks = seasonWeeks(), {st, winners, finals} = computeStandings(weeks), me = myProfile();
-  const was = placesBefore(weeks);
-  let rank = 0;
+  const rk = ranking(), weeks = seasonWeeks(), {st, winners, finals, need} = computeStandings(weeks, rk), me = myProfile();
+  const pin = pinned(rk, st), was = placesBefore(weeks, pin), rn = ranks(st), pct = rk.mode === 'pct';
+  // the ranking's own number comes first; Pct since joining shows the games it counts instead of wrong picks
+  const head = pct ? ['Pct', 'Correct', 'Games', '+/\u2212', 'Weeks Won'] : rk.mode === 'total' ? ['Correct', 'Wrong', '+/\u2212', 'Pct', 'Weeks Won']
+    : ['Points', 'Correct', 'Wrong', '+/\u2212', 'Pct', 'Weeks Won'];
   const rows = st.map((s, i) => {
-    if (i === 0 || !sameRank(s, st[i - 1])) rank = i + 1;
-    const tot = s.c + s.l, old = was && was.rank[s.p], mv = tot && old ? old - rank : 0;
-    const arrow = !was || !tot ? '' : !old ? '<span class="rkmv nw" title="New">NEW</span>'
+    const rank = rn[i], tot = s.c + s.l, old = was && was.rank[s.p], mv = tot && old && rank ? old - rank : 0;
+    const arrow = !was || !tot || !rank ? '' : !old ? '<span class="rkmv nw" title="New">NEW</span>'
       : mv ? `<span class="rkmv ${mv > 0 ? 'up' : 'dn'}" title="${mv > 0 ? 'Up' : 'Down'} ${Math.abs(mv)} since ${esc(weekLabel(was.key))}">${mv > 0 ? '\u25B2' : '\u25BC'}${Math.abs(mv)}</span>` : '';
     const name = s.p !== me && me ? `<button type="button" class="thbtn" data-cmp="${esc(s.p)}" aria-label="Compare ${esc(s.p)}'s picks with yours">${esc(s.p)}</button>` : esc(s.p);
-    return `<tr${rank === 1 && tot ? ' class="lead"' : ''}><td><span class="rk${tot && rank <= 3 ? ' r' + rank : ''}">${rank}</span>${name}${arrow}</td>` +
-      `<td>${s.c}</td><td>${s.l}</td><td class="${diffCls(s)}">${tot ? fmtDiff(s) : '\u2014'}</td><td>${fmtPct(s)}</td><td>${s.won}</td>` +
-      s.by.map(v => `<td>${v === null ? '\u2014' : v}</td>`).join('') + '</tr>';
+    const rkCell = rank ? `<span class="rk${tot && rank <= 3 ? ' r' + rank : ''}">${rank}</span>`
+      : `<span class="rk un" title="${tot ? `Not ranked yet: needs ${need} weeks` : 'No picks yet'}">\u2013</span>`;
+    const diff = `<td class="${diffCls(s)}">${tot ? fmtDiff(s) : '\u2014'}</td>`;
+    const cells = pct ? `<td class="key">${fmtScore(s, 'pct')}</td><td>${s.cnt}</td><td>${s.of}</td>${diff}<td>${s.won}</td>`
+      : (rk.mode === 'total' ? '' : `<td class="key">${s.score}</td>`) + `<td${rk.mode === 'total' ? ' class="key"' : ''}>${s.c}</td><td>${s.l}</td>${diff}<td>${fmtPct(s)}</td><td>${s.won}</td>`;
+    return `<tr class="${rank === 1 && tot ? 'lead' : ''}${rank ? '' : ' unr'}"><td>${rkCell}${name}${arrow}</td>` + cells +
+      s.by.map((v, j) => weekCell(s, j, rk)).join('') + '</tr>';
   });
-  $('#sttable').innerHTML = '<tr><th>Player</th><th>Correct</th><th>Wrong</th><th>+/\u2212</th><th>Pct</th><th>Weeks Won</th>' +
+  $('#sttable').innerHTML = '<tr><th>Player</th>' + head.map((h, i) => `<th${i === 0 ? ' class="key"' : ''}>${h}</th>`).join('') +
     weeks.map(k => `<th>${esc(weekLabel(k))}</th>`).join('') + '</tr>' + rows.join('');
   const shown = standSeason || season, seasons = allSeasons();
   if (document.activeElement && document.activeElement.id === 'stseason') { /* being chosen: don't rebuild it */ } else
   $('#sttitle').innerHTML = `${esc(shown)} Season \u2014 ${finals} week${finals === 1 ? '' : 's'} complete` +
     (seasons.length > 1 ? ` <select id="stseason" aria-label="Season">${seasons.map(y => `<option value="${y}"${y === shown ? ' selected' : ''}>${y}</option>`).join('')}</select>` : '');
-  renderRace(weeks, st);
+  renderRace(weeks, st, pin);
   renderPreseason();
   renderTrophies(st, winners, shown);
-  renderMyStats(weeks);
+  renderMyStats(weeks, st.find(s => s.p === me), rk);
   if (!seasonBusy) $('#stnote').innerHTML = weeks.length
-    ? 'Ranked by correct picks. The week columns show each week\'s correct picks.' +
+    ? esc(rankNote(rk, st.some(s => !s.ranked && s.c + s.l) ? need : 0)) +
       (was ? ` Arrows show moves since before ${esc(weekLabel(was.key))}.` : '') + (me && profiles.length > 1 ? ' Tap a name to compare picks.' : '') +
       ' <button type="button" class="linkbtn" data-help="rank">How ranking works</button>'
     : preWeeks().length ? 'The season standings start with Week 1. Preseason picks are ranked separately below.'
     : 'Make some picks and the standings will build here.';
 }
 
-// ---- the season race: everyone's correct picks added up week by week. You (blue) and the leader (orange; the
-// runner-up when you lead) stand out and the rest are gray. Tap or hover (or use the arrow keys) for every
-// player's total at a week; the standings table above has each week's numbers.
+// ---- the season race: everyone's ranking number week by week (correct picks or points added up, or Pct since
+// joining). You (blue) and the leader (orange; the runner-up when you lead) stand out and the rest are gray. Tap or
+// hover (or use the arrow keys) for every player's number at a week; the standings table above has each week's.
 function niceStep(raw) { const p = 10 ** Math.floor(Math.log10(raw || 1)); return [1, 2, 5, 10].map(m => m * p).find(x => x >= raw) || 10 * p; }
-function renderRace(weeks, st) {
-  const box = $('#race'), me = myProfile();
+function renderRace(weeks, st, rk) {
+  const box = $('#race'), me = myProfile(), pct = rk.mode === 'pct';
   const cols = weeks.map((k, i) => ({k, i})).filter(({k}) => weekGames(k).some(g => g.state === 'post'));
   const ranked = st.filter(s => s.c + s.l);
   if (cols.length < 2 || ranked.length < 2) { box.innerHTML = ''; return; }
-  const series = ranked.map(s => { let t = 0; return {p: s.p, v: cols.map(({i}) => (t += s.by[i] || 0))}; });
-  const you = series.find(x => x.p === me), other = series.find(x => x !== you);       // the leader, or the runner-up if you lead
+  // each player's number after each week: the standings up to that week (null before a pct player's first week)
+  const after = cols.map(({i}) => new Map(computeStandings(weeks.slice(0, i + 1), rk).st.map(s => [s.p, pct ? (s.of ? s.score : null) : s.score])));
+  const series = ranked.map(s => ({p: s.p, v: after.map(m => m.get(s.p) ?? null)}));
+  const last = sr => sr.v.at(-1), you = series.find(x => x.p === me), other = series.find(x => x !== you);   // the leader, or the runner-up if you lead
   const role = x => x === you ? 'you' : x === other ? 'lead' : 'oth';
-  const W = 340, H = 196, L = 30, R = 70, T = 12, B = 22, max = Math.max(1, ...series.map(x => x.v.at(-1)));
-  const step = niceStep(max / 3), top = Math.ceil(max / step) * step;
-  const x = i => L + i * (W - L - R) / (cols.length - 1), y = v => T + (1 - v / top) * (H - T - B);
-  const ticks = Array.from({length: top / step + 1}, (_, i) => i * step);
+  const W = 340, H = 196, L = 30, R = 70, T = 12, B = 22, vals = series.flatMap(sr => sr.v).filter(v => v !== null);
+  let lo = 0, top, step;
+  if (pct) {                                                   // Pct: from just under the lowest to just over the highest
+    lo = Math.max(0, Math.floor(Math.min(...vals) * 10) / 10); top = Math.min(1, Math.ceil(Math.max(...vals) * 10) / 10);
+    if (top - lo < .2) { if (top < 1) top = Math.min(1, lo + .2); else lo = .8; }
+    step = top - lo > .6 ? .2 : .1;
+  } else { const max = Math.max(1, ...vals); step = niceStep(max / 3); top = Math.ceil(max / step) * step; }
+  const fmtV = v => v === null ? '\u2014' : pct ? fmtScore({score: v, of: 1}, 'pct') : String(v);
+  const x = i => L + i * (W - L - R) / (cols.length - 1), y = v => T + (1 - (v - lo) / (top - lo)) * (H - T - B);
+  const ticks = Array.from({length: Math.round((top - lo) / step) + 1}, (_, i) => lo + i * step);
   const every = Math.ceil(cols.length / 7);                     // x labels that fit side by side
-  const path = sr => sr.v.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
+  const path = sr => sr.v.map((v, i) => v === null ? '' : `${i && sr.v[i - 1] !== null ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
   const order = [...series.filter(sr => role(sr) === 'oth'), other, you].filter(Boolean);   // highlighted lines on top
-  const end = sr => ({sr, yy: y(sr.v.at(-1))}), ends = [you, other].filter(Boolean).map(end);
+  const end = sr => ({sr, yy: y(last(sr))}), ends = [you, other].filter(sr => sr && last(sr) !== null).map(end);
   const labelOk = ends.length < 2 || Math.abs(ends[0].yy - ends[1].yy) >= 13;   // close together: the legend and readout carry them
   const nameOf = sr => sr === you ? 'You' : sr.p;
+  const what = pct ? 'Pct since joining' : rk.mode === 'total' ? 'Correct picks added up' : 'Points added up';
   box.innerHTML = `<div class="wzbox race"><h4>Season race</h4>` +
     `<div class="legend">${you ? '<span><i class="k you"></i>You</span>' : ''}${other ? `<span><i class="k lead"></i>${esc(other.p)}${you && other.p === ranked[1].p && you.p === ranked[0].p ? ' (2nd)' : ' (leader)'}</span>` : ''}` +
     `${series.length > 2 || !you ? '<span><i class="k oth"></i>Everyone else</span>' : ''}</div>` +
-    `<div class="racewrap"><svg viewBox="0 0 ${W} ${H}" tabindex="0" role="img" aria-label="Season race: correct picks added up by week. Use the left and right arrow keys to read each week.">` +
-    ticks.map(v => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"></line><text class="ax" x="${L - 6}" y="${y(v) + 3}" text-anchor="end">${v}</text>`).join('') +
+    `<div class="racewrap"><svg viewBox="0 0 ${W} ${H}" tabindex="0" role="img" aria-label="Season race: ${what} by week. Use the left and right arrow keys to read each week.">` +
+    ticks.map(v => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"></line><text class="ax" x="${L - 6}" y="${y(v) + 3}" text-anchor="end">${pct ? Math.round(v * 100) + '%' : v}</text>`).join('') +
     cols.map(({k}, i) => (i % every === 0 || i === cols.length - 1) && !(i !== cols.length - 1 && cols.length - 1 - i < every)
       ? `<text class="ax" x="${x(i)}" y="${H - 6}" text-anchor="middle">${esc(weekLabel(k))}</text>` : '').join('') +
     order.map(sr => `<path class="rline ${role(sr)}" d="${path(sr)}"></path>`).join('') +
     ends.map(({sr, yy}) => `<circle class="rdot ${role(sr)}" cx="${x(cols.length - 1)}" cy="${yy}" r="4"></circle>` +
-      (labelOk ? `<text class="rlab" x="${x(cols.length - 1) + 9}" y="${yy + 4}">${esc(nameOf(sr))} ${sr.v.at(-1)}</text>` : '')).join('') +
+      (labelOk ? `<text class="rlab" x="${x(cols.length - 1) + 9}" y="${yy + 4}">${esc(nameOf(sr))} ${fmtV(last(sr))}</text>` : '')).join('') +
     `<line class="xh hide" y1="${T}" y2="${H - B}"></line></svg><div class="racetip hide" role="status"></div></div></div>`;
   const svg = box.querySelector('svg'), xh = svg.querySelector('.xh'), tip = box.querySelector('.racetip');
   let at = -1;
@@ -1348,11 +1461,11 @@ function renderRace(weeks, st) {
     xh.setAttribute('x1', x(at)); xh.setAttribute('x2', x(at)); xh.classList.remove('hide');
     tip.replaceChildren();                                      // names are players' own text: built with textContent
     const head = document.createElement('div'); head.className = 'th';
-    head.textContent = `Total correct after ${weekLabel(cols[at].k)}`;
+    head.textContent = `${pct ? 'Pct' : rk.mode === 'total' ? 'Total correct' : 'Points'} after ${weekLabel(cols[at].k)}`;
     tip.append(head);
-    for (const sr of [...series].sort((a, b) => b.v[at] - a.v[at])) {
+    for (const sr of [...series].sort((a, b) => (b.v[at] ?? -1) - (a.v[at] ?? -1))) {
       const row = document.createElement('div'), k = document.createElement('i'), v = document.createElement('b'), n = document.createElement('span');
-      k.className = 'k ' + role(sr); v.textContent = sr.v[at]; n.textContent = nameOf(sr);
+      k.className = 'k ' + role(sr); v.textContent = fmtV(sr.v[at]); n.textContent = nameOf(sr);
       row.append(k, v, n); tip.append(row);
     }
     tip.classList.remove('hide');
@@ -1374,14 +1487,14 @@ function renderRace(weeks, st) {
 /** Preseason rankings: preseason picks only, ranked like the season (correct picks, then +/-, then Pct). */
 function renderPreseason() {
   const box = $('#preseason'), weeks = preWeeks();
-  const ranked = computeStandings(weeks).st.filter(s => s.c + s.l);     // already in rank order
+  const ranked = computeStandings(weeks, {mode: 'total'}).st.filter(s => s.c + s.l);     // already in rank order
   if (!ranked.length) {
     box.innerHTML = weeks.length ? '<div class="wzbox" style="margin:0 12px 12px"><h4>Preseason rankings</h4><div class="muted">Results show here once preseason games finish. They don\'t count toward the season.</div></div>' : '';
     return;
   }
-  let rank = 0;
+  const rn = ranks(ranked);
   const rows = ranked.map((s, i) => {
-    if (i === 0 || !sameRank(s, ranked[i - 1])) rank = i + 1;
+    const rank = rn[i];
     return `<tr${rank === 1 ? ' class="lead"' : ''}><td><span class="rk${rank <= 3 ? ' r' + rank : ''}">${rank}</span>${esc(s.p)}</td><td>${s.c}</td><td>${s.l}</td>` +
       `<td class="${diffCls(s)}">${fmtDiff(s)}</td><td>${fmtPct(s)}</td></tr>`;
   }).join('');
@@ -1401,13 +1514,19 @@ function renderPastSeasons() {
   const box = $('#pastseasons'), yrs = Object.keys(archives).sort((a, b) => b - a);
   if (!yrs.length) { box.innerHTML = ''; return; }
   box.innerHTML = '<div class="wzbox" style="margin:0 12px 12px"><h4>Past seasons</h4>' + yrs.map(y => {
-    const a = archives[y] || {}, rows = a.rows || [], top = rows[0];
+    const a = archives[y] || {}, rows = a.rows || [], top = rows[0], rk = readRanking({rank: a.rank || {mode: 'total'}});
     const head = `<b>${esc(y)}</b> ${a.champ ? `\u{1F451} ${esc(a.champ)}` : top ? `Leader: ${esc(top.p)}` : ''}${a.cfpWinner ? ` \u2022 CFP bracket: ${esc(a.cfpWinner)}` : ''}`;
-    // rows are kept in the order they were ranked when the season was saved
-    const body = rows.map((r, i) => `<tr><td><span class="rk${i < 3 ? ' r' + (i + 1) : ''}">${i + 1}</span>${esc(r.p)}</td><td>${r.c}-${r.l}</td>` +
-      `<td class="${diffCls(r)}">${fmtDiff(r)}</td><td>${fmtPct3(r.c, r.l)}</td><td>${r.won || 0}</td></tr>`).join('');
+    // rows are kept in the order they were ranked when the season was saved, with their rank (n) and number (s) since 2026
+    const pts = rk.mode === 'fill' || rk.mode === 'drop', has = v => typeof v === 'number';
+    const body = rows.map((r, i) => {
+      const n = 'n' in r ? r.n : i + 1;
+      const pct = rk.mode === 'pct' && has(r.s) ? fmtScore({score: r.s, of: 1}, 'pct') : fmtPct3(r.c, r.l);
+      return `<tr><td><span class="rk${n && n <= 3 ? ' r' + n : n ? '' : ' un'}">${n || '\u2013'}</span>${esc(r.p)}</td>${pts ? `<td>${has(r.s) ? r.s : r.c}</td>` : ''}<td>${r.c}-${r.l}</td>` +
+        `<td class="${diffCls(r)}">${fmtDiff(r)}</td><td>${pct}</td><td>${r.won || 0}</td></tr>`;
+    }).join('');
     return `<details class="past"><summary>${head}<small>${a.weeks || 0} weeks</small></summary><div class="tw" style="margin:8px 0 0"><table>` +
-      `<tr><th>Player</th><th>W-L</th><th>+/\u2212</th><th>Pct</th><th>Weeks won</th></tr>${body}</table></div></details>`;
+      `<tr><th>Player</th>${pts ? '<th>Points</th>' : ''}<th>W-L</th><th>+/\u2212</th><th>${rk.mode === 'pct' ? 'Pct since joining' : 'Pct'}</th><th>Weeks won</th></tr>${body}</table></div>` +
+      (a.rank ? `<div class="muted" style="font-size:12px;margin-top:6px">${esc(rankShort(rk))}.</div>` : '') + '</details>';
   }).join('') + '</div>';
 }
 function renderArchiveAdmin() {
@@ -1429,10 +1548,12 @@ async function saveArchive() {
   if (archives[yr] && !confirm(`Replace the saved ${yr} standings?`)) return;
   $('#arsave').disabled = true; m.textContent = 'Working\u2026';
   try {
-    const {st, finals, weeks} = await seasonStandings(yr);
+    const {st, finals, weeks} = await seasonStandings(yr), rk = ranking(), rn = ranks(st);
     const sb = [5, 4].map(w => LS(`games.${yr}-3-${w}`)).find(l => l && l.length) || [];
-    const rec = {at: Date.now(), weeks: finals, rows: st.filter(r => r.c + r.l).map(r => ({p: r.p, c: r.c, l: r.l, d: r.d, won: r.won, perfect: r.perfect, best: r.best}))};
-    if (weekIsFinal(sb) && rec.rows.length) rec.champ = rec.rows[0].p;
+    const rec = {at: Date.now(), weeks: finals, rank: {mode: rk.mode, min: rk.min, fill: rk.fill, drop: rk.drop},
+      rows: st.map((r, i) => ({r, n: rn[i]})).filter(({r}) => r.c + r.l)
+        .map(({r, n}) => ({p: r.p, n: n || 0, s: r.score, c: r.c, l: r.l, d: r.d, won: r.won, perfect: r.perfect, best: r.best}))};
+    if (weekIsFinal(sb) && rec.rows.length && rec.rows[0].n) rec.champ = rec.rows[0].p;
     if (K && cfp.season === yr && cfp.br && cfp.br.finalTotal !== null && cfp.all) {          // the CFP bracket winner, once the title game is final
       const lb = K.leaderboard(cfp.br, cfp.all, cfp.s.scoring);
       if (lb.length) rec.cfpWinner = lb.filter(r => r.rank === 1).map(r => r.name).join(', ');
@@ -1447,14 +1568,15 @@ async function saveArchive() {
 async function downloadCsv() {
   const m = $('#armsg'), yr = +$('#arseason').value; m.classList.remove('ok'); m.textContent = 'Working\u2026';
   try {
-    const {st, weeks} = await seasonStandings(yr);
+    const {st, weeks} = await seasonStandings(yr), rk = ranking(), rn = ranks(st);
     const q = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
-    const lines = [['Rank', 'Player', 'Correct', 'Wrong', '+/-', 'Pct', 'Weeks won', 'Perfect weeks', ...weeks.map(weekLabel)].map(q).join(',')];
-    let rank = 0;
-    st.forEach((r, i) => {
-      if (i === 0 || !sameRank(r, st[i - 1])) rank = i + 1;
-      lines.push([rank, r.p, r.c, r.l, r.d, fmtPct3(r.c, r.l), r.won, r.perfect, ...r.by.map(v => v === null ? '' : v)].map(q).join(','));
-    });
+    const extra = rk.mode === 'total' ? [] : [rk.mode === 'pct' ? 'Pct since joining' : 'Points'];
+    // week columns: each week's correct picks, as the ranking counted them (filled in, left out, or before joining)
+    const cell = (r, i) => r.by[i] === null ? '' : r.tag[i] === 'out' ? 'before joining' : r.tag[i] === 'fill' ? `${r.wk[i]} (filled in)` : r.tag[i] === 'drop' ? `${r.by[i]} (left out)` : r.by[i];
+    const lines = [['Rank', 'Player', ...extra, 'Correct', 'Wrong', '+/-', 'Pct', 'Weeks won', 'Perfect weeks', 'Joined', ...weeks.map(weekLabel)].map(q).join(',')];
+    st.forEach((r, i) => lines.push([rn[i] || '', r.p, ...(extra.length ? [fmtScore(r, rk.mode)] : []), r.c, r.l, r.d, fmtPct3(r.c, r.l), r.won, r.perfect,
+      r.join ? weekLabel(r.join) : '', ...weeks.map((_, j) => cell(r, j))].map(q).join(',')));
+    lines.push('', q(rankNote(rk, 0)));
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([lines.join('\r\n') + '\r\n'], {type: 'text/csv'}));
     a.download = `pickem-${league}-${yr}-standings.csv`.replace(/[^\w.-]+/g, '-');
@@ -1478,7 +1600,7 @@ function renderTrophies(st, winners, yr) {
 }
 
 /** "Your season": weekly correct picks as a bar chart, streaks, and the teams you pick best and worst. */
-function renderMyStats(weeks) {
+function renderMyStats(weeks, row, rk) {
   const me = myProfile(), box = $('#mystats');
   if (!me || !weeks.length) { box.innerHTML = ''; return; }
   const perWeek = [], seq = [], teams = {};
@@ -1521,7 +1643,9 @@ function renderMyStats(weeks) {
   const worstT = [...ranked].sort((a, b) => pct(a) - pct(b) || b.l - a.l).filter(t => !bestT.includes(t)).slice(0, 3);
   const trow = t => `<div class="t">${t.logo ? `<img src="${esc(t.logo)}" alt="">` : ''}<b>${esc(t.abbr)}</b><span class="rec">${t.c}-${t.l}</span></div>`;
   box.innerHTML = `<div class="wzbox"><h4>Your season</h4><div class="tiles">` +
-    `<div class="tile"><span>Record</span><b>${c}-${l}</b></div><div class="tile"><span>Pct</span><b>${(c / (c + l)).toFixed(3).replace(/^0/, '')}</b></div>` +
+    `<div class="tile"><span>Record</span><b>${c}-${l}</b></div>` + (rk.mode === 'pct' && row && row.of   // the Pct the standings rank by
+      ? `<div class="tile"><span>Pct since joining</span><b>${fmtScore(row, 'pct')}</b><small>${row.cnt} of ${row.of} games</small></div>`
+      : `<div class="tile"><span>Pct</span><b>${(c / (c + l)).toFixed(3).replace(/^0/, '')}</b></div>`) +
     `<div class="tile"><span>Current streak</span><b>${esc(curTxt)}</b></div><div class="tile"><span>Best streak</span><b>${best} right</b></div></div></div>` +
     `<div class="wzbox"><h4>Correct picks by week</h4><div class="wkchart"><svg viewBox="0 0 ${W} ${Hh}" role="img" aria-label="Correct picks by week">` +
     `<line class="grid" x1="0" x2="${W}" y1="${y(0)}" y2="${y(0)}"></line>${bars}</svg></div>` +
@@ -2584,7 +2708,7 @@ function renderHowto() {
   if (show) box.innerHTML = `<div class="howto"><h3>How to play</h3><ul>` +
     `<li>Each week, tap the team you think will win each game.</li>` +
     `<li>Each pick locks when its game kicks off. Until then you can change it.</li>` +
-    `<li>Every correct pick is a point. The most points wins the week, and the season.</li></ul>` +
+    `<li>Every correct pick is a point. The most points wins the week. ${esc(seasonRule(ranking()))}</li></ul>` +
     `<div class="row"><button type="button" class="btn" data-howto="ok">Got it</button><button type="button" class="btn alt" data-help="nfl">How it works</button></div></div>`;
 }
 async function openHelp(section) {
@@ -2596,7 +2720,7 @@ async function openHelp(section) {
     `<p><b>Picking.</b> Each week, tap the team you think will win each game. Tap the other team to change your pick. Picks can be made a week or more ahead.</p>` +
     `<p><b>Locks.</b> Each pick locks when its game kicks off. Until then you can change it as often as you like. A game you don't pick scores nothing.</p>` +
     `<p><b>Points.</b> Every correct pick is one point. A tied game counts for nobody.</p>` +
-    `<p id="h-rank"><b>Standings.</b> Players are ranked by correct picks for the season. A tie in correct picks goes to +/−: each pick adds the points its team won by, or subtracts the points it lost by. Then Pct, the share of your picks that were right.</p>` +
+    `<p id="h-rank"><b>Standings.</b> ${esc(rankHelp(ranking()))} Your league's administrator chooses how the standings rank.</p>` +
     `<p><b>Week winner.</b> Whoever has the most correct picks once every game of the week is final (ties share the win). The trophy case counts weeks won, perfect weeks and the longest run of correct picks.</p>` +
     `<p><b>Seeing other picks.</b> ${hidden ? "In this league, everyone's picks stay hidden until each game kicks off." : "Everyone's picks show on the Scorecard as soon as they're made."} Tap a name on the Scorecard or Standings to compare their picks with yours.</p>` +
     `<p><b>Preseason.</b> Preseason picks count only toward their own rankings, not the season.</p></section>` +
@@ -2813,6 +2937,8 @@ $('#testmail').onclick = sendTestEmail;
 $('#ns-save').onclick = saveNotify;
 $('#newdbbtn').onclick = createDatabase;
 $('#pv-hide').addEventListener('change', savePickPrivacy);
+$('#rkbox').addEventListener('change', e => { if (e.target.closest('.rkopts, #rkjoin')) rankChanged(e); });
+$('#rksave').addEventListener('click', saveRanking);
 $('#rulesbtn').onclick = () => { if (confirm('Install the latest database rules from the app? This replaces the rules in Firebase.')) checkRules(true); };
 $('#newdb').addEventListener('keydown', e => { if (e.key === 'Enter') createDatabase(); });
 $('#ns-now').onclick = sendReminderNow;

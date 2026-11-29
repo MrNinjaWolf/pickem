@@ -617,3 +617,24 @@ details.more > .wzbox{margin:0 10px 10px}
 @keyframes ping{0%{box-shadow:0 0 0 0 rgba(52,211,153,.55)}70%{box-shadow:0 0 0 7px rgba(52,211,153,0)}100%{box-shadow:0 0 0 0 rgba(52,211,153,0)}}
 @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
 @media (min-width:700px){.card{grid-template-columns:1fr 110px 1fr}.team{min-height:140px}}
+/* Standings: the ranking's column, weeks the ranking treated differently, players not ranked yet */
+#sttable .key{font-weight:800}
+#sttable td.wfill{font-style:italic;color:var(--muted)}
+#sttable td.wdrop s{color:var(--muted);text-decoration-thickness:1.5px}
+#sttable td.wout{color:var(--muted)}
+.rk.un{background:transparent;color:var(--muted)}
+tr.unr td{color:var(--muted)}
+/* Admin > Standings */
+.rkopts{display:grid;gap:8px;margin-top:12px}
+.rkopt{display:flex;gap:12px;align-items:flex-start;padding:12px;border:1px solid var(--line);border-radius:12px;cursor:pointer;font-size:14px}
+.rkopt:has(input:checked){border-color:var(--green);background:var(--surface2)}
+.rkopt input{flex:none;width:20px;height:20px;margin:1px 0 0;accent-color:var(--green)}
+.rkopt em{font-style:normal;font-size:11px;font-weight:700;color:var(--muted);margin-left:4px;text-transform:uppercase;letter-spacing:.06em}
+.rkopt small{display:block;color:var(--muted);font-size:13px;margin-top:4px;line-height:1.4}
+.rkset{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;font-size:13px;color:var(--muted)}
+.rkset select{width:auto;min-width:64px;margin:0}
+.rkjoin{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:6px}
+.rkjoin li{display:flex;align-items:center;gap:10px;justify-content:space-between}
+.rkjoin .nm{font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.rkjoin select{flex:0 0 58%;width:58%;margin:0}
+#rkjoin p{margin:0;font-size:13px}

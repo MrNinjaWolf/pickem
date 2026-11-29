@@ -65,56 +65,131 @@ export const byDate = (a, b) => a.date.localeCompare(b.date) || a.id.localeCompa
 export const weekIsFinal = list => list.length > 0 && list.every(g => g.state === 'post');
 
 // ---------------------------------------------------------------- standings
-// Ranking (season, preseason, the archive and the results emails): 1. most correct picks, 2. +/- (each pick adds the
-// margin its team won by, or subtracts the margin it lost by), 3. Pct. A game you don't pick earns nothing. (Ranking
-// by Pct first rewarded skipping the hard games.)
+// How the season standings rank players is each league's choice (Admin > Standings, saved in
+// /leagues/<db>/settings/rank), so players who joined late aren't punished for the weeks they missed:
+//   pct   (the default) Pct since joining: correct picks ÷ the games played since the player's first week. A game
+//         you skip counts as a miss, so skipping hard games doesn't help. A player needs `min` weeks to be ranked
+//         (early in the season, as many weeks as anyone has).
+//   fill  Correct picks, with each week before a player joined counted as that week's average ('avg') or lowest
+//         ('low') score among the players who picked that week.
+//   drop  Correct picks, leaving out each player's `drop` worst finished weeks (a missed week is 0, so it goes first).
+//   total Correct picks for the season. A missed week is 0.
+// A player joins in the first week they pick anything, unless the administrator set their week (settings/start:
+// {name: week key}). Ties go to +/- (each pick adds the margin its team won by, or subtracts the margin it lost by),
+// then Pct; with pct, to +/- per game, then more correct picks. The preseason always ranks by correct picks.
 const byName = (a, b) => a.localeCompare(b, undefined, {sensitivity: 'base'});
+export const RANK_MODES = ['pct', 'fill', 'drop', 'total'];
+export const RANK_DEFAULT = {mode: 'pct', min: 3, fill: 'avg', drop: 2};
+/** The ranking a league chose, from its settings (/leagues/<db>/settings), with the defaults for anything missing. */
+export function readRanking(settings) {
+  const s = settings && typeof settings === 'object' ? settings : {}, r = s.rank && typeof s.rank === 'object' ? s.rank : {};
+  const int = (v, d) => Number.isInteger(v) && v >= 1 && v <= 8 ? v : d, start = {};
+  for (const [p, k] of Object.entries(s.start && typeof s.start === 'object' ? s.start : {}))
+    if (typeof k === 'string' && /^20\d\d-[23]-\d{1,2}$/.test(k)) start[p] = k;
+  return {mode: RANK_MODES.includes(r.mode) ? r.mode : RANK_DEFAULT.mode, min: int(r.min, RANK_DEFAULT.min),
+    fill: r.fill === 'low' ? 'low' : 'avg', drop: int(r.drop, RANK_DEFAULT.drop), start};
+}
 export const pctOf = s => s.c + s.l ? s.c / (s.c + s.l) : -1;
-export const rankCmp = (a, b) => b.c - a.c || b.d - a.d || pctOf(b) - pctOf(a) || byName(a.p, b.p);
-export const sameRank = (a, b) => a.c === b.c && a.d === b.d && pctOf(a) === pctOf(b);
+export const rankCmp = (a, b) => b.ranked - a.ranked || b.score - a.score || b.tb - a.tb || b.tb2 - a.tb2 || byName(a.p, b.p);
+export const sameRank = (a, b) => a.ranked === b.ranked && a.score === b.score && a.tb === b.tb && a.tb2 === b.tb2;
 export const fmtPct = s => s.c + s.l ? (s.c / (s.c + s.l)).toFixed(3).replace(/^0/, '') : '—';
 export const fmtDiff = s => (s.d > 0 ? '+' : '') + (s.d || 0);
-/** Rank numbers for rows already in rank order (tied rows share a rank). */
-export const ranks = rows => { let r = 0; return rows.map((s, i) => (i === 0 || !sameRank(s, rows[i - 1]) ? (r = i + 1) : r)); };
+/** A row's ranking number as shown: .641 for pct, a whole number of correct picks otherwise. */
+export const fmtScore = (s, mode) => mode === 'pct' ? (s.of ? s.score.toFixed(3).replace(/^0/, '') : '—') : String(s.score);
+/** A few words on how a ranking works, for the results emails ("Season standings by ..."). */
+export const rankBy = r => ({pct: 'Pct since joining', fill: 'correct picks, with weeks before joining filled in',
+  drop: `correct picks, leaving out each player's ${r.drop} worst week${r.drop === 1 ? '' : 's'}`}[r.mode] || 'correct picks');
+/** Rank numbers for rows already in rank order (tied rows share a rank; a row not ranked yet gets null). */
+export const ranks = rows => { let r = 0; return rows.map((s, i) => !s.ranked ? null : (i === 0 || !sameRank(s, rows[i - 1]) ? (r = i + 1) : r)); };
 
 /**
- * Standings over some weeks, in rank order.
- * names: the players; weeks: week keys; gamesOf(key): that week's games; pickOf(name, key, gameId): a pick or nothing.
- * Each row: p (name), c (correct), l (wrong), d (+/-), won (weeks won), perfect (perfect weeks), best (longest run of
- * correct picks), by (correct picks per week, null for a week with no games). Also returns each final week's winners
- * and how many weeks are final.
+ * Standings over some weeks of one season, in rank order.
+ * names: the players; weeks: week keys in order; gamesOf(key): that week's games; pickOf(name, key, gameId): a pick
+ * or nothing; ranking: from readRanking() (or part of one, e.g. {mode: 'total'}; the rest are the defaults).
+ * Each row: p (name), c (correct), l (wrong), d (+/-), won (weeks won), perfect (perfect weeks), best (longest run
+ * of correct picks), by (correct picks per week, null for a week with no games), join (the week the player joined,
+ * or null), cnt / of / weeks (correct picks, decided games and weeks with results since joining), score (what the
+ * ranking counts), ranked (false while a pct player has too few weeks, or has never picked), and per week: wk (the
+ * number the ranking used) and tag ('fill': filled in, 'drop': left out, 'out': before joining, not counted).
+ * Also returns each final week's winners, how many weeks are final, and need (the weeks a pct player needs).
  */
-export function computeStandings(names, weeks, gamesOf, pickOf) {
-  const st = names.map(p => ({p, c: 0, l: 0, d: 0, won: 0, by: [], perfect: 0, run: 0, best: 0}));
-  const winners = [];
+export function computeStandings(names, weeks, gamesOf, pickOf, ranking) {
+  const R = {...RANK_DEFAULT, start: {}, ...(ranking || {})};
+  const st = names.map(p => ({p, c: 0, l: 0, d: 0, won: 0, by: [], perfect: 0, run: 0, best: 0, dw: [], any: [], tag: []}));
+  const winners = [], n = [], final = [];
   let finals = 0;
-  for (const key of weeks) {
+  weeks.forEach((key, i) => {
     const list = [...(gamesOf(key) || [])].sort(byDate);
+    n.push(list.filter(g => g.state === 'post' && winner(g) !== 'TIE').length);       // games with a winner so far
+    final.push(weekIsFinal(list));
     const counts = st.map(s => {
-      let c = 0;
+      let c = 0, d = 0, any = false;
       for (const g of list) {
         const pick = pickOf(s.p, key, g.id);
-        if (!pick || g.state !== 'post') continue;
+        if (!pick) continue;
+        any = true;
+        if (g.state !== 'post') continue;
         const w = winner(g);
         if (w === 'TIE') continue;
         if (pick === w) { c++; s.c++; s.run++; s.best = Math.max(s.best, s.run); } else { s.l++; s.run = 0; }
         const t = g.away.abbr === pick ? g.away : g.home.abbr === pick ? g.home : null;
-        if (t) s.d += t.score - (t === g.away ? g.home : g.away).score;   // + by how much they won, - by how much they lost
+        if (t) d += t.score - (t === g.away ? g.home : g.away).score;   // + by how much they won, - by how much they lost
       }
-      s.by.push(list.length ? c : null);
+      s.by.push(list.length ? c : null); s.dw.push(d); s.any.push(any); s.d += d;
       return c;
     });
-    if (weekIsFinal(list)) {
+    if (final[i]) {
       finals++;
-      const best = Math.max(0, ...counts), decided = list.filter(g => winner(g) !== 'TIE').length;
+      const best = Math.max(0, ...counts), decided = n[i];
       if (best > 0) {
-        st.forEach((s, i) => { if (counts[i] === best) s.won++; if (counts[i] === decided && decided) s.perfect++; });
-        winners.push({key, names: st.filter((s, i) => counts[i] === best).map(s => s.p), best});
+        st.forEach((s, j) => { if (counts[j] === best) s.won++; if (counts[j] === decided && decided) s.perfect++; });
+        winners.push({key, names: st.filter((s, j) => counts[j] === best).map(s => s.p), best});
       }
     }
+  });
+
+  // the week each player joined: the administrator's choice, else their first pick (from: its index, -1 for never)
+  const yr = weeks.length ? weeks[0].split('-')[0] : '';
+  for (const s of st) {
+    const set = R.start[s.p];
+    if (set && set.split('-')[0] === yr) { const i = weeks.findIndex(k => weekOrder(k) >= weekOrder(set)); s.from = i < 0 ? weeks.length : i; }
+    else s.from = s.any.indexOf(true);
+    s.join = s.from >= 0 && s.from < weeks.length ? weeks[s.from] : null;
+    const since = weeks.map((_, i) => s.from >= 0 && i >= s.from);
+    s.cnt = 0; s.of = 0; s.weeks = 0;
+    let dd = 0;
+    since.forEach((on, i) => { if (on && n[i]) { s.cnt += s.by[i] || 0; s.of += n[i]; s.weeks++; dd += s.dw[i]; } });
+    s.wk = s.by.slice();
+    s.score = s.c; s.tb = s.d; s.tb2 = pctOf(s); s.ranked = true;
+    if (R.mode === 'pct') {
+      s.score = s.of ? s.cnt / s.of : 0; s.tb = s.of ? dd / s.of : 0; s.tb2 = s.cnt;
+      weeks.forEach((_, i) => { if (!since[i] && s.by[i] !== null) { s.tag[i] = 'out'; s.wk[i] = null; } });
+    }
   }
+  const need = Math.min(R.min, Math.max(0, ...st.map(s => s.weeks)));
+  if (R.mode === 'pct') for (const s of st) s.ranked = s.of > 0 && s.weeks >= need && s.any.includes(true);
+  if (R.mode === 'fill') {
+    // each week's stand-in score: the average (rounded) or lowest of the players who had joined and picked that week
+    const fills = weeks.map((_, i) => {
+      const v = st.filter(q => q.from >= 0 && i >= q.from && q.any[i]).map(q => q.by[i] || 0);
+      return v.length ? (R.fill === 'low' ? Math.min(...v) : Math.round(v.reduce((a, b) => a + b, 0) / v.length)) : 0;
+    });
+    for (const s of st) {
+      if (s.from < 0) continue;                                    // never picked: nothing to fill in
+      weeks.forEach((_, i) => { if (i < s.from && n[i]) { s.tag[i] = 'fill'; s.wk[i] = fills[i]; } });
+      s.score = s.wk.reduce((a, v) => a + (v || 0), 0);
+    }
+  }
+  if (R.mode === 'drop') {
+    const done = weeks.map((_, i) => i).filter(i => final[i]), k = Math.min(R.drop, Math.max(0, done.length - 1));
+    for (const s of st) {
+      for (const i of [...done].sort((a, b) => (s.by[a] || 0) - (s.by[b] || 0) || a - b).slice(0, k)) s.tag[i] = 'drop';
+      s.score = s.by.reduce((a, v, i) => a + (s.tag[i] === 'drop' ? 0 : v || 0), 0);
+    }
+  }
+  for (const s of st) { delete s.dw; delete s.any; delete s.run; }
   st.sort(rankCmp);
-  return {st, winners, finals};
+  return {st, winners, finals, need: R.mode === 'pct' ? need : 0};
 }
 
 // ---------------------------------------------------------------- picks hidden until kickoff
