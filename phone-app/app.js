@@ -1073,12 +1073,12 @@ const picksViewNow = () => !viewAuto ? picksView : mine(profile) && toPick().len
 const autoView = () => { viewAuto = true; };
 let animateList = true, justPicked = null, lastWz = null;   // list entrance, pop on the team just picked, wizard slide-in
 let wzPct = null, wzKey = null, wzBusy = false;        // the progress bar's last width and week; a pick being shown before the next game
+let wzAt = null, wzDir = 1;                            // the game One at a time is showing, and which way it came in from
 const landing = new Set();                             // games that just went final: right picks pulse green, wrong ones shake
-const skipped = new Set();            // games skipped for now
 const pickable = g => g.state === 'pre' && !(Date.parse(g.date) <= Date.now());
 const toPick = () => games.filter(g => pickable(g) && !picks[pk(profile, g.id)]);
-let wzFirst = null;                    // a game tapped in the list: shown first on the one-at-a-time screen
-function resetWizard() { skipped.clear(); wzFirst = null; }
+/** Back to the start: One at a time opens on the first game without a pick again. */
+function resetWizard() { wzAt = null; }
 const clearable = () => mine(profile) ? games.filter(g => pickable(g) && picks[pk(profile, g.id)]) : [];
 const clearLink = () => clearable().length ? '<div class="clearrow"><button type="button" class="linkbtn danger" data-act="clear">Clear my picks for this week</button></div>' : '';
 /** Removes your picks for this week on games that haven't kicked off. Started games keep theirs. */
@@ -1159,23 +1159,45 @@ function moreStats(g, d) {
   return html ? `<details class="more"${LS('moreStats') ? ' open' : ''}><summary>More stats<small>Betting line, season averages, leaders, injuries, recent form</small></summary>${html}</details>` : '';
 }
 const statsWait = g => sumFail.has(g.id) ? `<div class="wzwait">Couldn't load stats from ESPN. Records are still shown above.</div>` : skel(2, 'sk-box', 'Loading stats');
+/** One at a time while picking: every game you can still pick or change, in kickoff order. It opens on the first
+ *  one without a pick; the arrows (or a swipe) go to the game before or after, and picking a team moves on to the
+ *  next game without a pick. A game you've picked shows your pick, and tapping the other team changes it. */
+const wzOpen = () => games.filter(pickable);
+/** The next game without a pick after game i (going round to the start), not counting game i itself. */
+function wzNextOpen(list, i) {
+  for (let n = 1; n < list.length; n++) { const g = list[(i + n) % list.length]; if (!picks[pk(profile, g.id)]) return g.id; }
+  return null;
+}
+function wzGo(step) {
+  const list = wzOpen(), i = list.findIndex(g => g.id === wzAt), j = i + step;
+  if (i < 0 || j < 0 || j >= list.length || wzBusy) return false;
+  wzAt = list[j].id; wzDir = step;
+  keepWizardPlace(() => renderPicks());
+  return true;
+}
 function renderWizard(list) {
-  const g = list[0], total = games.filter(pickable).length, done = total - toPick().length;
+  if (!list.some(x => x.id === wzAt)) wzAt = (list.find(x => !picks[pk(profile, x.id)]) || list[0]).id;
+  const i = list.findIndex(x => x.id === wzAt), g = list[i], total = list.length, done = list.filter(x => picks[pk(profile, x.id)]).length;
+  const mineNow = picks[pk(profile, g.id)];
   const d = summaryOf(g);
   loadSummary(g);
-  if (list[1]) loadSummary(list[1]);                // have the next one ready
+  for (const n of [list[i + 1], list[i - 1]]) if (n) loadSummary(n);   // have the games either side ready
   $('#summary').innerHTML = '';
   $('#games').classList.remove('stagger');
   const fresh = lastWz !== g.id; lastWz = g.id; animateList = true;
   if (wzKey !== wk()) { wzPct = null; wzKey = wk(); }                           // another week: no growing from the last one
   const pct = total ? done / total * 100 : 0, from = wzPct === null ? pct : wzPct;     // the bar grows from where it was
   wzPct = pct;
-  $('#games').innerHTML = `<div class="wz${fresh ? ' enter' : ''}"><div class="wzhead"><b>Pick ${done + 1} of ${total}</b><span>${kickoff(g)}</span></div>` +
-    `<div class="wzbar"><span style="width:${from}%"></span></div>` +
-    `<p class="wzhint">Tap the team you think will win.</p>` +
-    `<div class="wzteams">${wzTeam(g, 'away')}<div class="wzat" aria-label="at">@</div>${wzTeam(g, 'home')}</div>` +
-    (d ? probBox(g, d) + moreStats(g, d) : statsWait(g)) +
-    `<div class="wzfoot"><button type="button" class="btn alt" data-act="skip" data-g="${esc(g.id)}">Skip this game for now</button></div></div>` + clearLink();
+  const team = side => { const b = wzTeam(g, side); return mineNow === g[side].abbr ? b.replace('class="wzteam"', 'class="wzteam sel"').replace('>PICK<', '>YOUR PICK<') : b; };
+  $('#games').innerHTML = `<div class="wz${fresh ? ' enter' + (wzDir < 0 ? ' back' : '') : ''}">` +
+    `<div class="wzhead wznav"><button type="button" class="iconbtn" data-wznav="-1" aria-label="Previous game"${i === 0 ? ' disabled' : ''}>&#8249;</button>` +
+    `<div><b>Game ${i + 1} of ${total}</b><span>${kickoff(g)}</span></div>` +
+    `<button type="button" class="iconbtn" data-wznav="1" aria-label="Next game"${i === total - 1 ? ' disabled' : ''}>&#8250;</button></div>` +
+    `<div class="wzbar"><span style="width:${from}%"></span></div><p class="wzcount">${done} of ${total} picked \u2022 swipe or tap \u2039 \u203A to change games</p>` +
+    `<p class="wzhint">${mineNow ? 'Your pick is in. Tap the other team to change it.' : 'Tap the team you think will win.'}</p>` +
+    `<div class="wzteams">${team('away')}<div class="wzat" aria-label="at">@</div>${team('home')}</div>` +
+    (d ? probBox(g, d) + moreStats(g, d) : statsWait(g)) + '</div>' + clearLink();
+  wzDir = 1;
   if (from !== pct) requestAnimationFrame(() => requestAnimationFrame(() => { const b = $('#games .wzbar span'); if (b) b.style.width = pct + '%'; }));
 }
 // ---------------------------------------------------------------- your picks, one game at a time (once they're all made)
@@ -1379,11 +1401,8 @@ function renderPicks() {
   renderAllSet();
   if (isDuo) { renderPicksDuo(hint); return; }
   if (own && view === 'one') {
-    const open = toPick().filter(g => !skipped.has(g.id));
-    const fi = wzFirst ? open.findIndex(g => g.id === wzFirst) : -1;
-    if (fi > 0) open.unshift(open.splice(fi, 1)[0]);
-    if (open.length) { renderWizard(open); return; }
-    if (!toPick().length && games.length) { renderReview(); return; }   // all picked: your picks, game by game
+    if (toPick().length) { renderWizard(games.filter(pickable)); return; }   // the games you can still pick or change
+    if (games.length) { renderReview(); return; }                          // all picked: your picks, game by game
   }
   renderList(hint);
   restoreAnchor(anchor);
@@ -1392,9 +1411,9 @@ function renderPicks() {
 function renderList(hint) {
   let made = 0, w = 0, l = 0, pend = 0;
   games.forEach(g => { const o = outcome(profile, g); if (o !== 'N') made++; if (o === 'W') w++; if (o === 'L') l++; if (o === 'P') pend++; });
-  const own = mine(profile), skippedLeft = own && picksViewNow() === 'one' ? toPick().filter(g => skipped.has(g.id)).length : 0;
+  const own = mine(profile);
   loadSummaries(games);
-  $('#summary').innerHTML = (skippedLeft ? `<div class="pnote skipnote">You skipped ${skippedLeft} game${skippedLeft === 1 ? '' : 's'}. <button type="button" class="linkbtn" data-act="unskip">Pick ${skippedLeft === 1 ? 'it' : 'them'} now</button></div>` : '') +
+  $('#summary').innerHTML =
     `<b>Your picks</b><div class="stats"><span class="stat">${made}/${games.length} <i>picked</i></span>` +
     `<span class="stat" style="color:var(--green)">${w} <i>correct</i></span><span class="stat" style="color:var(--bad)">${l} <i>wrong</i></span>` +
     `<span class="stat">${pend} <i>pending</i></span></div><small>${hint}</small>`;
@@ -3140,13 +3159,25 @@ let swipe = null;
 function swipeStart(e) {
   const t = e.touches[0], tw = e.target.closest('.tw');
   const onTab = !$('#picks').classList.contains('hide') || !$('#score').classList.contains('hide');
-  const blocked = (tw && tw.scrollWidth > tw.clientWidth + 2) || e.target.closest('.tree, .dlist, input, select, textarea, .wkchart');
-  swipe = e.touches.length === 1 && mode === 'nfl' && onTab && !blocked ? {x: t.clientX, y: t.clientY, at: Date.now()} : null;
+  const blocked = (tw && tw.scrollWidth > tw.clientWidth + 2) || e.target.closest('.tree, .dlist, input, select, textarea, .wkchart, .rv, details.more');
+  swipe = e.touches.length === 1 && mode === 'nfl' && onTab && !blocked
+    ? {x: t.clientX, y: t.clientY, at: Date.now(), wz: !!e.target.closest('#games .wz')} : null;
+}
+/** One at a time: the game's teams follow your finger sideways. */
+function swipeMove(e) {
+  if (!swipe || !swipe.wz || reduced()) return;
+  const t = e.touches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y, el = $('#games .wzteams');
+  if (!el || Math.abs(dy) > Math.abs(dx)) return;
+  el.style.transition = 'none'; el.style.transform = `translateX(${dx * .45}px)`; el.style.opacity = String(1 - Math.min(.5, Math.abs(dx) / 600));
 }
 function swipeEnd(e) {
   if (!swipe) return;
   const t = e.changedTouches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y;
-  if (Date.now() - swipe.at < 700 && Math.abs(dx) > 70 && Math.abs(dy) < 45) {
+  const go = Date.now() - swipe.at < 900 && Math.abs(dx) > 60 && Math.abs(dy) < Math.max(45, Math.abs(dx) * .6);
+  if (swipe.wz) {                                     // One at a time: the game before or after (this week's games, not weeks)
+    const moved = go && wzGo(dx < 0 ? 1 : -1), el = $('#games .wzteams');
+    if (!moved && el) { el.style.transition = ''; el.style.transform = ''; el.style.opacity = ''; }
+  } else if (go && Math.abs(dy) < 45) {
     const i = PERIODS.indexOf(period) + (dx < 0 ? 1 : -1);
     if (i >= 0 && i < PERIODS.length) setPeriod(i, dx < 0 ? 1 : -1);
   }
@@ -3193,16 +3224,11 @@ function openCompare(other, key) {
 
 // ---------------------------------------------------------------- wiring
 $('#games').addEventListener('click', e => {
+  const nav = e.target.closest('[data-wznav]');
+  if (nav) { if (!nav.disabled) wzGo(+nav.dataset.wznav); return; }
   const act = e.target.closest('[data-act]');
   if (act) {
-    if (act.dataset.act === 'clear') { clearAll(); return; }
-    if (act.dataset.act === 'unskip') { skipped.clear(); renderPicks(); showPicksTop(); return; }
-    if (act.dataset.act === 'skip') {
-      keepWizardPlace(() => { skipped.add(act.dataset.g); renderPicks(); });
-      const cards = document.querySelector('#games .wzteams');      // Skip sits under the stats: show the next teams
-      if (cards && cards.getBoundingClientRect().top < 0) showPicksTop();
-      return;
-    }
+    if (act.dataset.act === 'clear') clearAll();
     return;
   }
   const mu = e.target.closest('[data-matchup]');
@@ -3239,10 +3265,12 @@ $('#games').addEventListener('click', e => {
     if (wzBusy) return;
     const g = games.find(x => x.id === b.dataset.g);
     if (!g || !mine(profile) || g.state !== 'pre' || Date.parse(g.date) <= Date.now()) { pick(b.dataset.g, b.dataset.t); return; }   // pick() says why not
+    const list = wzOpen(), i = list.findIndex(x => x.id === g.id), next = wzNextOpen(list, i);
+    if (had === b.dataset.t) { if (next) { wzAt = next; wzDir = 1; keepWizardPlace(() => renderPicks()); } return; }   // your pick already: on to the next
     wzBusy = true;
     b.classList.add('win'); b.closest('.wzteams').classList.add('chosen');
     const go = b.querySelector('.go'); if (go) go.textContent = 'PICKED';
-    setTimeout(() => { wzBusy = false; keepWizardPlace(() => pick(b.dataset.g, b.dataset.t)); }, reduced() ? 150 : 460);
+    setTimeout(() => { wzBusy = false; if (next) { wzAt = next; wzDir = 1; } keepWizardPlace(() => pick(b.dataset.g, b.dataset.t)); }, reduced() ? 150 : 460);
     return;
   }
   tapped = b.dataset.g; justPicked = b.dataset.g + '|' + b.dataset.t;    // the list stays put, game where it was
@@ -3294,7 +3322,14 @@ $('#sheet').addEventListener('click', e => {
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('#cele').classList.contains('hide')) { $('#cele').classList.add('hide'); $('#cele').innerHTML = ''; } else closeSheet(); } });
 $('main').addEventListener('touchstart', swipeStart, {passive: true});
+$('main').addEventListener('touchmove', swipeMove, {passive: true});
 $('main').addEventListener('touchend', swipeEnd, {passive: true});
+// The arrow keys move between games in One at a time (when not typing and nothing's open on top)
+document.addEventListener('keydown', e => {
+  if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.target.closest('input, select, textarea, .rvtrack, .race') || !$('#sheet').classList.contains('hide')) return;
+  if ($('#picks').classList.contains('hide') || !$('#games .wz')) return;
+  if (wzGo(e.key === 'ArrowLeft' ? -1 : 1)) e.preventDefault();
+});
 $('#sctable').addEventListener('click', e => { const b = e.target.closest('[data-cmp]'); if (b) openCompare(b.dataset.cmp, wk()); });
 $('#sttable').addEventListener('click', e => { const b = e.target.closest('[data-cmp]'); if (b) openCompare(b.dataset.cmp, wk()); });
 $('#wknext').onclick = () => setPeriod(PERIODS.indexOf(period) + 1, 1);

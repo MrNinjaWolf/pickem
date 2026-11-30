@@ -572,7 +572,6 @@ details.more > .wzbox{margin:0 10px 10px}
 .grp{margin:10px 4px 0;font-size:11px;color:var(--muted);letter-spacing:.08em;text-transform:uppercase;font-weight:800}
 .clearrow{text-align:center;padding:14px 0 4px}
 .linkbtn.danger{color:var(--bad);font-size:13px}
-.skipnote{margin:0 0 12px}
 #sheet section p{margin:0 0 10px;font-size:14px;line-height:1.5;color:var(--text)}
 #sheet section p b{color:var(--gold)}
 #sheet .wzteams{margin-bottom:12px}
@@ -808,6 +807,15 @@ div.rvteam:active{transform:none;box-shadow:inherit}
 .rvdot.w{background:var(--green)}.rvdot.l{background:var(--bad)}.rvdot.in{background:var(--bad);animation:livePing 1.6s ease-out infinite}
 .rvdot.on{width:22px}
 .rvdot.on:not(.w):not(.l):not(.in){background:var(--gold)}
+/* ---------- One at a time while picking: arrows either side of the game, and a swipe to move between games */
+.wzhead.wznav{align-items:center;margin:2px 0 8px}
+.wzhead.wznav>div{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;text-align:center;gap:1px}
+.wzhead.wznav .iconbtn{flex:none;width:42px;height:42px}
+.wzhead.wznav .iconbtn:disabled{opacity:.3}
+.wzcount{margin:-6px 2px 10px;text-align:center;font-size:12px;color:var(--muted)}
+.wz.enter.back .wzteams{animation:slideInL .45s var(--ease)}
+.wzteams{transition:transform .25s var(--ease),opacity .25s}
+@keyframes slideInL{from{opacity:0;transform:translateX(-36px)}to{opacity:1;transform:none}}
 /* Reduce Motion: nothing slides, springs or keeps pulsing; things fade in instead */
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{animation-iteration-count:1!important;scroll-behavior:auto!important}
@@ -815,6 +823,7 @@ div.rvteam:active{transform:none;box-shadow:inherit}
   @keyframes rise{from{opacity:0}to{opacity:1}}
   @keyframes viewIn{from{opacity:0}to{opacity:1}}
   @keyframes slideIn{from{opacity:0}to{opacity:1}}
+  @keyframes slideInL{from{opacity:0}to{opacity:1}}
   @keyframes slideFromR{from{opacity:0}to{opacity:1}}
   @keyframes slideFromL{from{opacity:0}to{opacity:1}}
   @keyframes fromR{from{opacity:0}to{opacity:1}}

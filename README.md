@@ -58,6 +58,10 @@ sees (useful if a future model needs the numbers adjusted in `duoScreen()` in `p
   it; tapping the other team changes it (tapping your pick again doesn't clear it). **Matchup & stats** on each
   open game in the list shows the details, with the teams to pick from. **Clear my picks for this week** is at the
   bottom. When every open game is picked, a **You're all set** card says so.
+- While you're picking, **One at a time** goes through every game you can still pick or change, in kickoff order
+  ("Game 3 of 11"). It opens on the first game without a pick; **swipe** sideways, tap the **‹ ›** arrows (or use
+  the arrow keys) to go to the game before or after. Picking a team moves on to the next game without a pick; a
+  game you've already picked shows your pick, and tapping the other team changes it.
 - Once everything is picked (and for past weeks), **One at a time** shows **your picks, game by game**: a card per
   game in kickoff order to swipe through (or use the arrows or the dots). Your team is ringed in gold; before
   kickoff there's a countdown, ESPN's win chance and a **Switch** to the other team; during the game the score and
@@ -68,7 +72,8 @@ sees (useful if a future model needs the numbers adjusted in `duoScreen()` in `p
   this week** button. Kickoff times are in the phone's own time zone.
 - After a player's first picks, Picks offers reminders once (on iPhone Safari, it explains Add to Home Screen
   first, which notifications need).
-- **Weeks:** tap the week's name for the whole season, or swipe sideways on Picks or the Scorecard.
+- **Weeks:** tap the week's name for the whole season, or swipe sideways on the Scorecard or Picks > All games.
+  (In One at a time, a sideways swipe moves between that week's games instead.)
 - **Scorecard:** one compact column per player, with the names pinned at the top while it scrolls.
 - **Standings:** a line at the top says how the league ranks (see below). Arrows show who moved since before
   the latest week, and the **Season race** chart follows everyone's ranking number week by week (tap it for each
