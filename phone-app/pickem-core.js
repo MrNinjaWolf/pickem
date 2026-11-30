@@ -240,25 +240,46 @@ export function lonePicks(list, names, pick) {
 /**
  * The race for the week while it's being played. names: players with picks this week.
  * now: who would win if the games being played ended with the current score (null when none is being played).
- * Then every way the games still to finish could go (up to 16): alive (can still win or tie for the most correct
- * picks; a tie would go to +/-), out (can't), clinched (has the most in every case, outright), and needs ({name:
- * [teams]}: the teams that must win for that player to stay in it, when there are any).
+ * Then every way the games still to finish could go (up to 16), with the +/- tiebreaker (from Week 12 of 2026):
+ * alive (can still win the week, or share it), out (can't), clinched (wins outright however the games go), and
+ * needs ({name: [teams]}: the teams that must win for that player to stay in it, when there are any).
+ *
+ * When players finish level on correct picks, +/- decides it, and the final margins of the unfinished games aren't
+ * known: any margin of 1 point or more is possible. Between two level players X and Y, a game X got right and Y
+ * didn't moves X ahead by twice its margin (as much as it takes); one Y got right and X didn't moves Y ahead by at
+ * least 2; the rest move them equally. So X can still beat (or equal) Y if there's a game of the first kind, or if
+ * X's +/- from the finished games is at least 2 ahead for each game of the second kind; X is sure to beat Y if there's
+ * no game of the second kind and X stays ahead with every margin at 1. Before Week 12 of 2026 a tie was shared.
  */
 export function weekRace(key, list, names, pick) {
   const playing = list.some(g => g.state === 'in');
   const now = playing ? weekWinners(key, list.map(g => g.state === 'in' ? {...g, state: 'post'} : g), names, pick) : null;
   const left = list.filter(g => g.state !== 'post'), base = names.map(p => list.filter(g => { const w = winner(g); return w && w !== 'TIE' && pick(p, g.id) === w; }).length);
   if (left.length > 16 || !names.length) return {now, alive: [...names], out: [], clinched: null, needs: {}, left: left.length};
-  const n = left.length, P = names.length, alive = Array(P).fill(false), always = Array(P).fill(true);
-  const can = names.map(() => left.map(() => [false, false]));     // [player][game][0: away wins, 1: home wins] -> still wins or ties
-  const hits = names.map(p => left.map(g => [pick(p, g.id) === g.away.abbr ? 1 : 0, pick(p, g.id) === g.home.abbr ? 1 : 0]));
+  const n = left.length, P = names.length, tb = weekTiebreak(key), alive = Array(P).fill(false), always = Array(P).fill(true);
+  const d0 = names.map(p => weekDiff(list, id => pick(p, id)));       // +/- from the finished games
+  const side = names.map(p => left.map(g => pick(p, g.id) === g.away.abbr ? 0 : pick(p, g.id) === g.home.abbr ? 1 : -1));   // -1: no pick
+  const can = names.map(() => left.map(() => [false, false]));     // [player][game][0: away wins, 1: home wins] -> can still win
   for (let mask = 0; mask < 1 << n; mask++) {
-    const tot = base.slice();
-    for (let i = 0; i < P; i++) for (let j = 0; j < n; j++) tot[i] += hits[i][j][(mask >> j) & 1];
-    const hi = Math.max(...tot), top = tot.filter(v => v === hi).length;
+    const won = j => (mask >> j) & 1, tot = base.slice();
+    for (let i = 0; i < P; i++) for (let j = 0; j < n; j++) if (side[i][j] === won(j)) tot[i]++;
+    const hi = Math.max(...tot), level = [];
+    for (let i = 0; i < P; i++) if (tot[i] === hi) level.push(i);
     for (let i = 0; i < P; i++) {
-      if (tot[i] === hi) { alive[i] = true; for (let j = 0; j < n; j++) can[i][j][(mask >> j) & 1] = true; }
-      if (tot[i] !== hi || top > 1) always[i] = false;
+      let win = level.includes(i), sure = win && level.length === 1;
+      if (win && level.length > 1 && tb) {                          // level on correct picks: the tiebreaker
+        sure = true;
+        for (const k of level) {
+          if (k === i) continue;
+          let a = 0, b = 0;                                          // games only i got right / only k got right
+          for (let j = 0; j < n; j++) { const x = side[i][j] === won(j), y = side[k][j] === won(j); if (x && !y) a++; else if (y && !x) b++; }
+          const d = d0[i] - d0[k];
+          if (!a && d - 2 * b < 0) win = false;
+          if (b || d + 2 * a <= 0) sure = false;
+        }
+      }
+      if (win) { alive[i] = true; for (let j = 0; j < n; j++) can[i][j][won(j)] = true; }
+      if (!sure) always[i] = false;
     }
   }
   const needs = {};

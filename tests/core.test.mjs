@@ -291,6 +291,26 @@ test('the week race: if games end now, who can still win, who is out, and what t
   assert.deepEqual([r2.now, r2.alive, r2.clinched], [null, ['A'], 'A']);
 });
 
+test('the week race counts the +/- tiebreaker: a tie already lost is out', () => {
+  // the finished games: KC beat BUF by 4, DAL beat NYG by 20, SF and SEA tied, NYJ beat MIA by 10; two games left
+  const games = [...week, ...[nflEvent('5', 'GB', 0, 'CHI', 0, 'pre'), nflEvent('6', 'LV', 0, 'DEN', 0, 'pre')].map(parseGame)];
+  const race = (p, key = '2026-2-13') => weekRace(key, games, Object.keys(p), (n, id) => p[n][id]);
+  // level on 2 correct, the same picks in both games left: Alex's +14 beats Sam's -6 whatever happens
+  const same = {Alex: {1: 'KC', 2: 'DAL', 4: 'MIA', 5: 'GB', 6: 'LV'}, Sam: {1: 'KC', 2: 'NYG', 4: 'NYJ', 5: 'GB', 6: 'LV'}};
+  const r = race(same);
+  assert.deepEqual([r.alive, r.out, r.clinched], [['Alex'], ['Sam'], 'Alex']);
+  const old = race(same, '2026-2-11');                     // before the tiebreaker, a tie was shared
+  assert.deepEqual([old.alive, old.out, old.clinched], [['Alex', 'Sam'], [], null]);
+  // Sam is a game behind but picked CHI: a CHI win levels them, and a big enough CHI margin wins Sam the tiebreaker;
+  // Alex (+8 ahead from the finished games) can still win that tie if CHI only wins by a little
+  const behind = {Alex: {1: 'KC', 2: 'DAL', 4: 'MIA', 5: 'GB', 6: 'LV'}, Sam: {1: 'BUF', 2: 'DAL', 4: 'MIA', 5: 'CHI', 6: 'LV'}};
+  const r2 = race(behind);
+  assert.deepEqual([r2.alive, r2.clinched, r2.needs], [['Alex', 'Sam'], null, {Sam: ['CHI']}]);
+  // the same, but Alex is 12 behind on +/-: a CHI win means Sam wins the tie, so Alex needs GB too
+  const close = {Alex: {1: 'KC', 2: 'NYG', 4: 'NYJ', 5: 'GB', 6: 'LV'}, Sam: {1: 'BUF', 2: 'DAL', 4: 'MIA', 5: 'CHI', 6: 'LV'}};
+  assert.deepEqual(race(close).needs, {Alex: ['GB'], Sam: ['CHI']});
+});
+
 test('hot and cold over the last three finished weeks', () => {
   const wk = k => week;                                   // three decided games a week: KC, DAL, NYJ
   const p = {Hot: {1: 'KC', 2: 'DAL', 4: 'NYJ'}, Mid1: {1: 'KC', 2: 'NYG', 4: 'NYJ'}, Mid2: {1: 'KC', 2: 'DAL', 4: 'MIA'}, Cold: {1: 'BUF', 2: 'NYG', 4: 'NYJ'}};
