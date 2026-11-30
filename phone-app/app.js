@@ -1,7 +1,7 @@
 // NFL Pick'Em web app. Loaded by index.html as a module; the logic shared with the email job is in pickem-core.js.
 import {ESPN_NFL, periodsFrom, periodOrder as order, weekOrder, isPreKey as isPre, weekLabel, parseGame, winner, byDate, weekIsFinal,
   computeStandings as standingsOf, ranks, fmtPct, fmtDiff, fmtScore, readRanking, RANK_DEFAULT, teamLogo, lightLogo, teamColor, weekWinners,
-  namesProfile, NFL_DIVISIONS} from './pickem-core.js';
+  namesProfile, NFL_DIVISIONS, weekAwards, lonePicks, weekRace, hotCold, winStreaks, champions, extraOn, inactiveIn, EXTRAS} from './pickem-core.js';
 import {reduced, replay, confetti, countUp, flip} from './fx.js';
 const $ = s => document.querySelector(s);
 const ESPN = ESPN_NFL + '/scoreboard';
@@ -433,7 +433,7 @@ async function manualLogout() {
 function logout(msg) {
   closeStream();
   auth = null; setLS('auth', null);
-  profiles = []; picks = {}; hidden = {}; lgSettings = {}; profile = null; games = [];
+  profiles = []; picks = {}; hidden = {}; lgSettings = {}; profile = null; games = []; archives = {};
   $('#loginerr').textContent = msg || '';
   $('#lgpass').value = '';
   fillLoginFields();
@@ -480,7 +480,7 @@ async function enterLeague(id) {
   closeStream();
   league = id; setLS('league', id); autoView();
   profiles = lsl(id, 'profiles') || []; picks = lsl(id, 'picks') || {}; hidden = lsl(id, 'hidden') || {}; lgSettings = lsl(id, 'settings') || {};
-  teamNames = lsl(id, 'names') || {};
+  teamNames = lsl(id, 'names') || {}; archives = lsl(id, 'archive') || {};
   profile = myProfile();
   showScreen('app');
   if (!isAdmin() && !$('#admin').classList.contains('hide')) showTab('picks');
@@ -491,6 +491,8 @@ async function enterLeague(id) {
   loadCfpSettings();
   if (!loadedOnce) { loadedOnce = true; loadLive(); await loadGames(true); } else await loadGames(false);
   await pull();
+  loadArchives();                                      // the defending champion and the Hall of Champions
+  setTimeout(() => { if (league === id && screen === 'app') loadSeason(false); }, 2500);   // earlier weeks' results, for the crown
   if (pushOn === null) currentSub().then(sub => { pushOn = !!sub; if (screen === 'app') renderAllSet(); }).catch(() => {});
 }
 
@@ -563,6 +565,7 @@ async function loadGames(initial) {
     const same = wk() === lastKey, before = wasComplete;
     render();
     const done = isComplete();
+    if (done) autoArchive();                    // the Super Bowl just finished: the season saves itself
     // The week just finished while you were watching the Picks tab: show the results. Never from another tab or
     // the CFP page (it used to open the Scorecard on top of the CFP page, or pull you off Profile mid-typing).
     if (same && done && !before && mode === 'nfl' && !$('#picks').classList.contains('hide')) showTab('score');
@@ -648,6 +651,7 @@ function pick(gid, abbr) {
   const g = games.find(x => x.id === gid);
   if (!g || !profile) return;
   if (!mine(profile)) { toast(myProfile() ? 'You can only make picks for yourself' : 'Ask the administrator to add your name to the list'); return; }
+  if (isOut(profile)) { toast("You're set aside in this league. Ask the administrator to bring you back."); return; }
   if (g.state !== 'pre' || Date.parse(g.date) <= Date.now()) { toast('Picks lock at kickoff'); return; }
   const k = pk(profile, gid);
   if (picks[k] === abbr) { toast(`${abbr} is your pick. Tap the other team to change it.`); return; }
@@ -675,6 +679,7 @@ function deleteProfile(name) {
     }
   }
   syncSend('DELETE', '/profiles/' + encodeURIComponent(name));
+  if (isOut(name)) syncSend('DELETE', '/settings/inactive/' + encodeURIComponent(name));
   profiles = profiles.filter(p => p !== name);
   profile = myProfile();
   save(); updateHeader(); render();
@@ -923,6 +928,86 @@ async function saveFx(box) {
   } catch (e) { box.checked = !box.checked; m.textContent = e.message; }
   box.disabled = false;
 }
+/** Admin > Competition (and the archive's save-it-myself switch): the extras this league shows (all on unless off). */
+function renderCxAdmin() {
+  $('#cxlg').textContent = league;
+  document.querySelectorAll('[data-cx]').forEach(b => { if (!b.disabled) b.checked = extra(b.dataset.cx); });
+}
+const CX_SAY = {crown: 'the week winner\'s crown', card: 'the winner card', gold: 'the gold column', streaks: 'weeks won in a row', race: 'the week race',
+  lone: 'lone-wolf picks', awards: 'the weekly awards', hot: 'hot and cold', defend: 'the defending champion\'s trophy', hall: 'the Hall of Champions',
+  autosave: 'saving the season automatically'};
+async function saveCx(box) {
+  const m = box.dataset.cx === 'autosave' ? $('#armsg') : $('#cxmsg'), lg = league, next = Object.fromEntries(EXTRAS.map(k => [k, extra(k)]));
+  next[box.dataset.cx] = box.checked;
+  m.classList.remove('ok'); m.textContent = 'Saving\u2026'; box.disabled = true;
+  try {
+    try { await dbCall('PUT', dbBase() + '/settings/extras', next); }
+    catch (e) { throw new Error(e.status >= 400 && e.status < 500 ? 'The database refused the change. Install the latest database rules (above), then try again.' : friendly(e)); }
+    if (lg === league) { lgSettings = {...lgSettings, extras: next}; setlsl(lg, 'settings', lgSettings); render(); }
+    m.classList.add('ok'); m.textContent = 'Saved.';
+    adminLog(`${box.checked ? 'Turned on' : 'Turned off'} ${CX_SAY[box.dataset.cx] || box.dataset.cx} in ${lg}`);
+  } catch (e) { box.checked = !box.checked; m.textContent = e.message; }
+  box.disabled = false;
+}
+/** Sets a player aside (inactive) or brings them back. Their picks are kept either way. */
+async function toggleInactive(name) {
+  const out = isOut(name), lg = league;
+  if (!out && !confirm(`Set ${name} aside? They'll be left off the Scorecard and Standings, won't get reminders or results, and can't pick until you bring them back. Their picks are kept.`)) return;
+  try {
+    await dbCall(out ? 'DELETE' : 'PUT', dbBase() + '/settings/inactive/' + encodeURIComponent(name), out ? undefined : true);
+    if (lg !== league) return;
+    const ina = {...(lgSettings.inactive || {})};
+    if (out) delete ina[name]; else ina[name] = true;
+    lgSettings = {...lgSettings, inactive: ina}; setlsl(lg, 'settings', lgSettings);
+    render(); renderAdmin();
+    toast(out ? `${name} is back in the league` : `${name} is set aside`);
+    adminLog(out ? `Brought ${name} back in ${lg}` : `Set ${name} aside (inactive) in ${lg}`);
+  } catch (e) { toast(e.status >= 400 && e.status < 500 ? 'The database refused it. Install the latest database rules first.' : friendly(e)); }
+}
+
+// ---- Admin > Players > 🏈: make or change a player's picks for the week shown on Picks, until each game kicks off.
+// The database rules allow it before kickoff only; each change goes in the Activity list.
+let apFor = null;
+async function openAdminPicks(name) {
+  apFor = {name, key: wk(), label: period.label, theirs: null};
+  openSheet(`${name}'s picks`, '<p class="muted">Loading\u2026</p>');
+  try { apFor.theirs = (await dbCall('GET', dbBase() + `/picks/${apFor.key}/${encodeURIComponent(name)}`)) || {}; }
+  catch (e) { apFor.theirs = Object.fromEntries(games.map(g => [g.id, picks[`${name}|${apFor.key}|${g.id}`]]).filter(x => x[1])); }
+  renderAdminPicks();
+}
+function renderAdminPicks() {
+  if (!apFor || $('#sheet').classList.contains('hide')) return;
+  const {name, key, label, theirs} = apFor;
+  if (key !== wk()) { $('#sheetbody').innerHTML = `<p class="muted">Go back to ${esc(label)} on Picks to change these picks.</p>`; return; }
+  const btn = (g, side) => {
+    const t = g[side], on = theirs[g.id] === t.abbr;
+    return `<button type="button" class="apt${on ? ' on' : ''}" data-apg="${esc(g.id)}" data-apt="${esc(t.abbr)}" aria-pressed="${on}" style="--c:${esc(t.color)}">` +
+      (t.logo ? `<img src="${esc(t.logo)}" alt="">` : '') + `<b>${esc(t.abbr)}</b></button>`;
+  };
+  const rows = games.map(g => pickable(g)
+    ? `<div class="aprow"><span class="apk">${esc(shortKick(g))}</span>${btn(g, 'away')}<span class="at">@</span>${btn(g, 'home')}` +
+      (theirs[g.id] ? `<button type="button" class="linkbtn" data-apclr="${esc(g.id)}">Clear</button>` : '<span></span>') + '</div>'
+    : `<div class="aprow locked"><span class="apk">${esc(g.state === 'post' ? 'Final' : 'Started')}</span><span class="apl">${esc(g.away.abbr)} @ ${esc(g.home.abbr)}</span>` +
+      `<span class="apl">${theirs[g.id] ? `Picked ${esc(theirs[g.id])}` : 'No pick'}</span></div>`).join('');
+  $('#sheetbody').innerHTML = `<p class="muted" style="margin-top:0">${esc(label)}, the week shown on Picks. Tap a team to pick it for ${esc(name)}; each game locks at kickoff. Every change is listed under Activity.</p>` +
+    (games.length ? `<div class="aplist">${rows}</div>` : '<p class="muted">No games this week.</p>');
+}
+function adminPick(gid, abbr) {
+  if (!apFor || !isAdmin() || apFor.key !== wk()) return;
+  const g = games.find(x => x.id === gid), {name, key, label, theirs} = apFor;
+  if (!g) return;
+  if (!pickable(g)) { toast('That game has kicked off'); renderAdminPicks(); return; }
+  if (theirs[gid] === abbr) return;
+  const k = `${name}|${key}|${gid}`, game = `${g.away.abbr} @ ${g.home.abbr}`;
+  if (abbr) { theirs[gid] = abbr; picks[k] = abbr; delete hidden[k]; syncSend('PUT', `/picks/${key}/${encodeURIComponent(name)}/${gid}`, abbr); }
+  else { delete theirs[gid]; delete picks[k]; delete hidden[k]; syncSend('DELETE', `/picks/${key}/${encodeURIComponent(name)}/${gid}`); }
+  save(); render(); renderAdminPicks();
+  adminLog(abbr ? `Picked ${abbr} for ${name}: ${game}, ${label}` : `Cleared ${name}'s pick for ${game}, ${label}`);
+}
+$('#sheetbody').addEventListener('click', e => {
+  const t = e.target.closest('[data-apt]'); if (t) { adminPick(t.dataset.apg, t.dataset.apt); return; }
+  const c = e.target.closest('[data-apclr]'); if (c) adminPick(c.dataset.apclr, null);
+});
 function showRankParts() { $('#rkjoin').classList.toggle('hide', !['pct', 'fill'].includes(rkMode())); }
 function rankChanged(e) {
   rkEdit = league; $('#rkmsg').textContent = '';
@@ -1047,9 +1132,11 @@ function renderAdmin() {
   if (!isAdmin()) return;
   $('#nulg').textContent = league; $('#nulg2').textContent = league; $('#dbcur').textContent = league; $('#pvlg').textContent = league;
   if (!$('#pv-hide').disabled) $('#pv-hide').checked = !!lgSettings.hidePicks;     // not while it's being saved
-  renderRanking(); renderFxAdmin(); renderNamesAdmin();
+  renderRanking(); renderFxAdmin(); renderCxAdmin(); renderNamesAdmin();
   $('#plist').innerHTML = profiles.length ? profiles.map((p, i) =>
-    `<li style="animation-delay:${i * 30}ms"><span class="av">${esc(p.charAt(0).toUpperCase())}</span><span class="nm">${esc(p)}${mine(p) ? ' <span class="you">(you)</span>' : ''}</span>` +
+    `<li style="animation-delay:${i * 30}ms"${isOut(p) ? ' class="out"' : ''}><span class="av">${esc(p.charAt(0).toUpperCase())}</span><span class="nm">${esc(p)}${mine(p) ? ' <span class="you">(you)</span>' : ''}${isOut(p) ? ' <span class="you">(inactive)</span>' : ''}</span>` +
+    `<button type="button" class="x key" data-ap="${esc(p)}" aria-label="Make or change ${esc(p)}'s picks" title="Picks">&#127944;</button>` +
+    `<button type="button" class="x key" data-ina="${esc(p)}" aria-label="${isOut(p) ? `Bring ${esc(p)} back` : `Set ${esc(p)} aside`}" title="${isOut(p) ? 'Bring back' : 'Set aside'}">${isOut(p) ? '&#9654;' : '&#9208;'}</button>` +
     (/^[a-z0-9_-]+$/.test(p.toLowerCase()) && !mine(p) ? `<button type="button" class="x key" data-pw="${esc(p)}" aria-label="Reset password for ${esc(p)}" title="Reset password">&#128273;</button>` : '') +
     `<button type="button" class="x key" data-rn="${esc(p)}" aria-label="Rename ${esc(p)}" title="Rename">&#9998;</button>` +
     `<button type="button" class="x" data-del="${esc(p)}" aria-label="Remove ${esc(p)}">&times;</button></li>`).join('')
@@ -1461,37 +1548,47 @@ function renderAllSet() {
   $('#offer').innerHTML = offer; $('#offer').classList.toggle('hide', !offer);
 }
 function renderScore() {
-  const me = myProfile(), cols = [...(me ? [me] : []), ...profiles.filter(p => p !== me)];   // your column first
+  // your column first, then everyone who picked this week, then the players who haven't (dimmed). A player the
+  // administrator set aside only shows in a week they picked.
+  const me = myProfile(), picked = p => games.some(g => picks[pk(p, g.id)] || hidden[pk(p, g.id)]);
+  const others = profiles.filter(p => p !== me), idle = new Set(others.filter(p => !picked(p) && !isOut(p)));
+  const cols = [...(me ? [me] : []), ...others.filter(picked), ...idle];
   const n = cols.length, W = Array(n).fill(0), L = Array(n).fill(0), P = Array(n).fill(0), N = Array(n).fill(0);
+  const complete = isComplete(), pickOf = (p, id) => picks[pk(p, id)];
+  // the most correct picks; from Week 12 of 2026 a tie goes to +/- for the week (pickem-core.js weekWinners)
+  const w = weekWinners(wk(), games, cols, pickOf), pm = d => fmtDiff({d});
+  const gold = new Set(complete && extra('gold') ? w.names : []);            // the week's winner: a gold column
+  const lone = extra('lone') ? lonePicks(games.filter(g => !hiddenIn(g)), cols, pickOf) : {};   // a team only one player picked
+  const cc = (p, base = '') => [base, idle.has(p) ? 'np' : '', gold.has(p) ? 'wcol' : ''].filter(Boolean).join(' ');
   let rows = '';
   for (const g of games) {
     let cells = '';
     cols.forEach((p, i) => {
       const o = outcome(p, g), ab = picks[pk(p, g.id)];
-      if (o === 'N' && hidden[pk(p, g.id)]) { cells += '<td class="none" title="Picked. Hidden until kickoff">&#128274;<span class="sr">Picked, hidden until kickoff</span></td>'; P[i]++; return; }
-      if (o === 'N') { cells += '<td class="none">\u2014<span class="sr">No pick</span></td>'; N[i]++; return; }
+      if (o === 'N' && hidden[pk(p, g.id)]) { cells += `<td class="${cc(p, 'none')}" title="Picked. Hidden until kickoff">&#128274;<span class="sr">Picked, hidden until kickoff</span></td>`; P[i]++; return; }
+      if (o === 'N') { cells += `<td class="${cc(p, 'none')}">\u2014<span class="sr">No pick</span></td>`; N[i]++; return; }
       if (o === 'P') P[i]++; else if (o === 'W') W[i]++; else if (o === 'L') L[i]++;
-      cells += pickCell(g, ab, o);
+      cells += pickCell(g, ab, o, cc(p), lone[g.id] === p);
     });
     rows += `<tr><td class="gm">${gameCell(g)}</td>${cells}</tr>`;
   }
-  const sum = (cls, label, arr) => `<tr class="sum ${cls}"><td>${label}</td>${arr.map(v => `<td>${v}</td>`).join('')}</tr>`;
+  const sum = (cls, label, arr) => `<tr class="sum ${cls}"><td>${label}</td>${arr.map((v, i) => `<td class="${cc(cols[i])}">${v}</td>`).join('')}</tr>`;
   rows += sum('c', 'CORRECT', W) + sum('w', 'WRONG', L) + sum('p', 'PENDING', P) + sum('n', 'NO PICK', N);
   // the names stay at the top while the table scrolls; tap one to compare their picks with yours
-  $('#sctable').innerHTML = `<thead><tr><th>Game</th>${cols.map(p => p === me ? `<th>${esc(p)}</th>`
-    : `<th><button type="button" class="thbtn" data-cmp="${esc(p)}" aria-label="Compare ${esc(p)}'s picks with yours">${esc(p)}</button></th>`).join('')}</tr></thead><tbody>${rows}</tbody>`;
+  $('#sctable').innerHTML = `<thead><tr><th>Game</th>${cols.map(p => `<th class="${cc(p)}"${gold.has(p) ? ` title="Won ${esc(period.label)}"` : ''}>${badges(p)}` + (p === me ? esc(p)
+    : `<button type="button" class="thbtn" data-cmp="${esc(p)}" aria-label="Compare ${esc(p)}'s picks with yours">${esc(p)}</button>`) + '</th>').join('')}</tr></thead><tbody>${rows}</tbody>`;
 
-  const done = games.filter(g => g.state === 'post').length, complete = isComplete();
+  const done = games.filter(g => g.state === 'post').length;
   $('#sctitle').textContent = `${period.label} \u2014 ` + (!games.length ? 'no games' : complete ? 'FINAL' : `${done} of ${games.length} games final`);
-  // the most correct picks; from Week 12 of 2026 a tie goes to +/- for the week (pickem-core.js weekWinners)
-  const w = weekWinners(wk(), games, cols, (p, id) => picks[pk(p, id)]), pm = d => fmtDiff({d});
-  const others = w.tied.filter(p => !w.names.includes(p)), usedTb = Object.keys(w.diff).length > 0;
+  const lost = w.tied.filter(p => !w.names.includes(p)), usedTb = Object.keys(w.diff).length > 0;
   $('#leader').innerHTML = !w.best ? 'No correct picks yet'
     : (complete ? 'Week winner: ' : 'Leading: ') + `<b>${w.names.map(esc).join(', ')}</b> (${w.best} correct${usedTb ? `, ${pm(w.diff[w.names[0]])}${w.names.length > 1 ? ' each' : ''}` : ''})` +
-      (others.length ? `<small>Also ${w.best} correct: ${others.map(p => `${esc(p)} (${pm(w.diff[p])})`).join(', ')}. +/\u2212 breaks the tie.</small>`
+      (lost.length ? `<small>Also ${w.best} correct: ${lost.map(p => `${esc(p)} (${pm(w.diff[p])})`).join(', ')}. +/\u2212 breaks the tie.</small>`
         : usedTb && w.names.length > 1 ? '<small>Tied on correct picks and on +/\u2212 too, so they share it.</small>' : '');
   $('#scnote').textContent = lgSettings.hidePicks && games.some(g => !(Date.parse(g.date) <= Date.now()))
     ? "\u{1F512} Everyone's picks stay hidden until each game kicks off." : '';
+  const named = cols.filter(p => picked(p));
+  $('#scextra').innerHTML = raceHtml(named) + awardsHtml(named);
 }
 /** The Scorecard's game column: both teams with their scores (the winner bright), then the time or the status. */
 function gameCell(g) {
@@ -1509,19 +1606,21 @@ function shortKick(g) {
   return d.toLocaleString([], soon ? {weekday: 'short', hour: 'numeric', minute: '2-digit'} : {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
 }
 /** A scorecard cell in the picked team's colors, with its logo (or name) and a check or cross once the game is final. */
-function pickCell(g, ab, o) {
+function pickCell(g, ab, o, more = '', lone = false) {
   const t = g.away.abbr === ab ? g.away : g.home.abbr === ab ? g.home : {color: '#334155', logo: ''};
   const res = o === 'W' ? '<span class="res">\u2713</span>' : o === 'L' ? '<span class="res">\u2717</span>' : o === 'T' ? '<span class="res">=</span>' : '';
-  const say = {W: ', right', L: ', wrong', T: ', a tie'}[o] || '';
-  return `<td class="pk${o === 'W' ? ' ok' : o === 'L' ? ' bad' : ''}${o && landing.has(g.id) ? ' land' : ''}" style="--c:${esc(t.color)};--fg:${contrast(t.color)}">` +
+  const say = ({W: ', right', L: ', wrong', T: ', a tie'}[o] || '') + (lone ? ', the only one to pick it' : '');
+  return `<td class="pk${o === 'W' ? ' ok' : o === 'L' ? ' bad' : ''}${o && landing.has(g.id) ? ' land' : ''}${lone ? ' lone' : ''}${more ? ' ' + more : ''}" style="--c:${esc(t.color)};--fg:${contrast(t.color)}">` +
+    (lone ? `<span class="wolf" title="Lone wolf: nobody else picked ${esc(ab)}" aria-hidden="true">\u26A1</span>` : '') +
     `<span class="in">${t.logo ? `<img src="${esc(lightLogo(t.logo))}" alt="" loading="lazy">` : `<b>${esc(ab)}</b>`}${res}</span><span class="sr">${esc(ab + say)}</span></td>`;
 }
 function renderNote() {
-  const t = offseason ? "<b>Offseason.</b> The new season starts in September. Here's how last season ended."
+  const t = mine(profile) && isOut(profile) ? "<b>You're set aside in this league.</b> Your picks are kept, but you can't make new ones until the administrator brings you back."
+    : offseason ? "<b>Offseason.</b> The new season starts in September. Here's how last season ended."
     : period.pre ? '<b>Preseason.</b> These picks count only toward the preseason rankings on Standings, not the season.' : '';
   $('#pnote').innerHTML = t; $('#pnote').classList.toggle('hide', !t);
 }
-function render() { renderNote(); renderPicks(); renderScore(); renderStandings(); updatePicksLeft(); updateNamesChip(); edges(); }
+function render() { seasonNow(); renderNote(); renderWinCard(); renderPicks(); renderScore(); renderStandings(); updatePicksLeft(); updateNamesChip(); edges(); }
 /** A soft fade on the right edge of a table that scrolls sideways, while there's more of it to the right. */
 function edges(root = document) {
   root.querySelectorAll('.tw').forEach(t => t.classList.toggle('more-r', t.scrollWidth - t.clientWidth - t.scrollLeft > 4));
@@ -1552,7 +1651,7 @@ const pinned = (rk, st) => ({...rk, start: {...rk.start, ...Object.fromEntries(s
 function placesBefore(weeks, rk) {
   const latest = weeks.filter(k => weekGames(k).some(g => g.state === 'post')).at(-1), i = weeks.indexOf(latest);
   if (i < 1) return null;
-  const before = computeStandings(weeks.slice(0, i), rk).st;
+  const before = computeStandings(weeks.slice(0, i), rk).st.filter(s => !isOut(s.p));
   if (!before.some(s => s.c + s.l)) return null;
   const r = ranks(before), out = {};
   before.forEach((s, j) => { if (s.c + s.l && r[j]) out[s.p] = r[j]; });
@@ -1590,9 +1689,123 @@ function weekCell(s, i, rk) {
   if (t === 'drop') return `<td class="wdrop" title="Left out: one of the worst weeks"><s>${v}</s><span class="sr"> left out</span></td>`;
   return `<td>${v}</td>`;
 }
+// ---------------------------------------------------------------- competition extras (Admin > Competition)
+// The crown for the latest week's winner, the defending champion's trophy, hot and cold, lone-wolf picks, the week
+// race, the weekly awards, the winner card on Picks and the Hall of Champions (the rules are in pickem-core.js). Each
+// league switches them on or off (settings/extras); all are on until switched off. Players the administrator has set
+// aside (settings/inactive) are left off the Scorecard (unless they picked that week) and Standings.
+const extra = k => extraOn(lgSettings, k);
+const isOut = p => inactiveIn(lgSettings).has(p);
+/** This season's weeks with picks (not the preseason), whichever season Standings is showing. */
+const curWeeks = () => [...new Set(Object.keys(picks).map(k => k.split('|')[1]))]
+  .filter(w => w.startsWith(season + '-') && !isPre(w)).sort((a, b) => weekOrder(a) - weekOrder(b));
+/** A season's Super Bowl games (playoff week 5 until 2026, then week 4), and whether the season is over. */
+const sbGames = yr => [5, 4].map(w => weekGames(`${yr}-3-${w}`)).find(l => l && l.length) || [];
+const seasonOver = yr => weekIsFinal(sbGames(yr));
+/** The current season so far, for the crown and the champion; redone with every redraw. Every player counts here,
+ *  inactive or not, so each week keeps the winner it really had. */
+let reign = {names: [], key: null, w: null, st: [], winners: [], champs: [], champYr: 0};
+function seasonNow() {
+  const {st, winners} = computeStandings(curWeeks(), ranking()), w = winners.at(-1) || null;
+  reign = {names: w ? w.names : [], key: w ? w.key : null, w, st: st.filter(s => !isOut(s.p)), winners};
+  reign.champYr = champYear(); reign.champs = defending();
+}
+/** The defending champion(s): this season's once the Super Bowl is final, else last season's from the season archive. */
+const champYear = () => seasonOver(season) ? season : season - 1;
+function defending() {
+  const a = archives[champYear()];
+  if (a) return a.champs || (a.champ ? [a.champ] : []);
+  return seasonOver(season) && curWeeks().every(k => weekIsFinal(weekGames(k))) ? champions(reign.st) : [];
+}
+/** 🏆 for the defending champion and 👑 for the latest week's winner, after (or before) a player's name. */
+function badges(p) {
+  let h = '';
+  if (extra('defend') && reign.champs.includes(p)) h += `<span class="bdg" title="${reign.champYr} champion" aria-label="${reign.champYr} champion">\u{1F3C6}</span>`;
+  if (extra('crown') && reign.names.includes(p)) h += `<span class="bdg" title="Won ${esc(labelOf(reign.key))}" aria-label="won ${esc(labelOf(reign.key))}">\u{1F451}</span>`;
+  return h;
+}
+/** "you" for your own name in a sentence. */
+const who = p => p === myProfile() ? 'you' : p;
+const Who = p => p === myProfile() ? 'You' : p;
+const andList = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a.at(-1);
+/** A game with picks still hidden until kickoff (pick privacy): its picks can't be counted yet. */
+const hiddenIn = g => profiles.some(p => hidden[pk(p, g.id)]);
+/** The race for the week (Scorecard): weekRace() is only redone when a score, a game's state or a pick changes. */
+let raceMemo = {sig: '', r: null};
+function raceHtml(names) {
+  if (!extra('race') || isComplete() || names.length < 2 || !games.some(g => g.state !== 'pre')) return '';
+  const pickOf = (p, id) => picks[pk(p, id)];
+  const sig = wk() + '|' + games.map(g => `${g.id}${g.state}${g.away.score}-${g.home.score}`).join() + '|' + names.map(p => p + ':' + games.map(g => pickOf(p, g.id) || '').join()).join(';');
+  if (raceMemo.sig !== sig) raceMemo = {sig, r: weekRace(wk(), games, names, pickOf)};
+  const r = raceMemo.r, lines = [], unknown = games.some(g => g.state !== 'post' && hiddenIn(g));
+  if (r.now && r.now.best) {
+    const tb = r.now.names.length < r.now.tied.length ? `, then ${fmtDiff({d: r.now.diff[r.now.names[0]]})} on +/\u2212` : '';
+    lines.push(`<b>If these finish now:</b> ${esc(andList(r.now.names.map(Who)))} ${r.now.names.length > 1 ? 'share' : r.now.names[0] === myProfile() ? 'win' : 'wins'} the week (${r.now.best} correct${tb}).`);
+  }
+  if (unknown) lines.push('<span class="muted">Who can still win shows once every game has kicked off (picks are hidden until then).</span>');
+  else if (r.clinched) lines.push(`<b>${esc(Who(r.clinched))}</b> ${r.clinched === myProfile() ? 'have' : 'has'} clinched the week.`);
+  else if (r.left <= 16) {
+    lines.push(r.out.length ? `<b>Can still win:</b> ${esc(andList(r.alive.map(who)))}. <b>Out:</b> ${esc(andList(r.out.map(who)))}.` : 'Everyone can still win the week.');
+    const me = myProfile(), need = Object.keys(r.needs).sort((a, b) => (b === me) - (a === me));
+    for (const p of need) lines.push(`${esc(Who(p))} ${p === me ? 'need' : 'needs'} ${esc(andList(r.needs[p]))} to win.`);
+  }
+  return lines.length ? `<div class="scx race2"><h4>Week race</h4>${lines.map(l => `<p>${l}</p>`).join('')}</div>` : '';
+}
+/** The week's awards (Scorecard), once every game is final. */
+function awardsHtml(names) {
+  if (!extra('awards') || !isComplete()) return '';
+  const a = weekAwards(games, names, (p, id) => picks[pk(p, id)]), g = id => games.find(x => x.id === id);
+  const beat = (x, w) => { const W = x.away.abbr === w ? x.away : x.home, L = W === x.away ? x.home : x.away; return `${W.abbr} beat ${L.abbr} ${W.score}-${L.score}`; };
+  const lines = [];
+  if (a.upset) { const x = g(a.upset.id), n = a.upset.names;
+    lines.push(`<span class="aw">\u{1F3AF}</span><span><b>Upset of the week:</b> ${esc(andList(n.map(Who)))} ${n.length === 1 ? 'alone ' : ''}picked ${esc(a.upset.team)}${n.length > 1 ? ` (${n.length} of ${a.upset.of})` : ''}. ${esc(beat(x, a.upset.team))}.</span>`); }
+  if (a.ouch) { const x = g(a.ouch.id);
+    lines.push(`<span class="aw">\u{1F62C}</span><span><b>Ouch:</b> ${a.ouch.wrong === a.ouch.of ? 'everyone' : `${a.ouch.wrong} of ${a.ouch.of}`} picked ${esc(a.ouch.team)}. ${esc(beat(x, a.ouch.winner))}.</span>`); }
+  return lines.length ? `<div class="scx awards"><h4>Weekly awards</h4>${lines.map(l => `<p>${l}</p>`).join('')}</div>` : '';
+}
+/** The best call of a week's winner: their right pick the fewest others made (under half of those who picked it). */
+function bestCall(p, key) {
+  const list = weekGames(key), all = profiles.filter(q => !isOut(q) || list.some(g => picks[`${q}|${key}|${g.id}`]));
+  let best = null;
+  for (const g of list) {
+    const w = winner(g), mineP = picks[`${p}|${key}|${g.id}`];
+    if (!w || w === 'TIE' || mineP !== w) continue;
+    const by = all.filter(q => picks[`${q}|${key}|${g.id}`]), same = by.filter(q => picks[`${q}|${key}|${g.id}`] === w).length;
+    if (by.length < 3 || same / by.length >= 0.5) continue;
+    if (!best || same / by.length < best.share) best = {share: same / by.length, same, of: by.length, team: w, opp: g.away.abbr === w ? g.home.abbr : g.away.abbr};
+  }
+  return best;
+}
+/** The winner card at the top of Picks: who won the latest week, for the first four days after it (until dismissed). */
+function renderWinCard() {
+  const box = $('#wincard'), w = reign.w, me = myProfile();
+  const show = extra('card') && w && mode === 'nfl' && wk() !== w.key && weekOrder(wk()) > weekOrder(w.key) && wk().startsWith(season + '-') && !seen('wincard.' + w.key);
+  const list = show ? weekGames(w.key) : [], end = Math.max(0, ...list.map(g => Date.parse(g.date) || 0));
+  if (!show || Date.now() - end > 4 * 86400e3) { box.innerHTML = ''; box.classList.add('hide'); return; }
+  const label = labelOf(w.key), one = w.names.length === 1 ? w.names[0] : null, n = list.filter(g => winner(g) && winner(g) !== 'TIE').length;
+  const title = one ? (one === me ? `You won ${label}!` : `${one} won ${label}`) : `${andList(w.names.map(Who))} shared ${label}`;
+  const run = one && extra('streaks') ? winStreaks(reign.winners).now[one] : 0, call = one ? bestCall(one, w.key) : null;
+  box.innerHTML = `<div class="wincard"><span class="wci" aria-hidden="true">\u{1F451}</span><div class="wct"><b>${esc(title)}</b>` +
+    `<span>${w.best} of ${n} right${w.diff !== undefined ? `, ${esc(fmtDiff({d: w.diff}))} on the tiebreaker` : ''}${run ? ` \u2022 ${run} weeks in a row` : ''}</span>` +
+    (call ? `<span>Best call: ${esc(call.team)} over ${esc(call.opp)}, ${call.same === 1 ? `the only one to pick ${esc(call.team)}` : `picked by ${call.same} of ${call.of}`}</span>` : '') +
+    `<button type="button" class="linkbtn" data-wc="see">See the week</button></div>` +
+    `<button type="button" class="iconbtn wcx" data-wc="ok" aria-label="Dismiss">&times;</button></div>`;
+  box.classList.remove('hide');
+}
+$('#wincard').addEventListener('click', e => {
+  const b = e.target.closest('[data-wc]'); if (!b || !reign.w) return;
+  const key = reign.w.key;
+  if (b.dataset.wc === 'ok') { markSeen('wincard.' + key); renderWinCard(); return; }
+  const i = PERIODS.findIndex(p => `${season}-${p.type}-${p.week}` === key);
+  if (i >= 0) { setPeriod(i, -1); showTab('score'); }
+});
+
 function renderStandings() {
-  const rk = ranking(), weeks = seasonWeeks(), {st, winners, finals, need} = computeStandings(weeks, rk), me = myProfile();
+  const rk = ranking(), weeks = seasonWeeks(), all = computeStandings(weeks, rk), {winners, finals, need} = all, me = myProfile();
+  const st = all.st.filter(s => !isOut(s.p)), now = !standSeason;           // players set aside are left off
   const pin = pinned(rk, st), was = placesBefore(weeks, pin), rn = ranks(st), pct = rk.mode === 'pct';
+  const hc = now && extra('hot') ? hotCold(st.map(s => s.p), weeks, weekGames, (p, k, id) => picks[`${p}|${k}|${id}`]) : {};
+  const heat = p => { const h = hc[p]; return h ? `<span class="heat ${h.t}" title="${h.t === 'hot' ? 'Hot' : 'Cold'}: ${Math.round(h.pct * 100)}% right over the last 3 weeks (league ${Math.round(h.league * 100)}%)">${h.t === 'hot' ? '\u{1F525}' : '\u{1F9CA}'}<span class="sr"> ${h.t}</span></span>` : ''; };
   // the ranking's own number comes first; Pct since joining shows the games it counts instead of wrong picks
   const head = pct ? ['Pct', 'Correct', 'Games', '+/\u2212', 'Weeks Won'] : rk.mode === 'total' ? ['Correct', 'Wrong', '+/\u2212', 'Pct', 'Weeks Won']
     : ['Points', 'Correct', 'Wrong', '+/\u2212', 'Pct', 'Weeks Won'];
@@ -1606,7 +1819,7 @@ function renderStandings() {
     const diff = `<td class="${diffCls(s)}">${tot ? fmtDiff(s) : '\u2014'}</td>`;
     const cells = pct ? `<td class="key">${fmtScore(s, 'pct')}</td><td>${s.cnt}</td><td>${s.of}</td>${diff}<td>${s.won}</td>`
       : (rk.mode === 'total' ? '' : `<td class="key">${s.score}</td>`) + `<td${rk.mode === 'total' ? ' class="key"' : ''}>${s.c}</td><td>${s.l}</td>${diff}<td>${fmtPct(s)}</td><td>${s.won}</td>`;
-    return `<tr data-key="${esc(s.p)}" class="${rank === 1 && tot ? 'lead' : ''}${rank ? '' : ' unr'}"><td>${rkCell}${name}${arrow}</td>` + cells +
+    return `<tr data-key="${esc(s.p)}" class="${rank === 1 && tot ? 'lead' : ''}${rank ? '' : ' unr'}${s.join || tot ? '' : ' np'}"><td>${rkCell}${name}${now ? badges(s.p) : ''}${heat(s.p)}${arrow}</td>` + cells +
       s.by.map((v, j) => weekCell(s, j, rk)).join('') + '</tr>';
   });
   // rows slide to their new places when the order changes (a game just finished, say)
@@ -1620,7 +1833,9 @@ function renderStandings() {
   renderPreseason();
   renderTrophies(st, winners, shown);
   renderMyStats(weeks, st.find(s => s.p === me), rk);
+  renderPastSeasons();
   standArrival();
+  seasonFx();
   weekFx(winners);
   if (!seasonBusy) $('#stnote').innerHTML = weeks.length
     ? esc(rankNote(rk, st.some(s => !s.ranked && s.c + s.l) ? need : 0)) +
@@ -1725,18 +1940,32 @@ function renderPreseason() {
 }
 
 // ---- Season archive (/leagues/<db>/archive/<season>): final standings kept for good, plus a CSV download
-let archives = {};
+let archives = {}, archLoaded = '';                  // archLoaded: the league whose archive was read from the database
 async function loadArchives() {
-  try { archives = (await dbCall('GET', dbBase() + '/archive')) || {}; } catch (e) { /* offline or older rules */ }
-  renderPastSeasons(); renderArchiveAdmin();
+  const lg = league;
+  try { const a = (await dbCall('GET', dbBase() + '/archive')) || {}; if (lg !== league) return; archives = a; setlsl(lg, 'archive', a); archLoaded = lg; }
+  catch (e) { /* offline or older rules */ }
+  render(); renderArchiveAdmin();
+  autoArchive();
 }
+const champsOf = a => a ? (a.champs || (a.champ ? [a.champ] : [])) : [];
 const fmtPct3 = (c, l) => c + l ? (c / (c + l)).toFixed(3).replace(/^0/, '') : '\u2014';
+/** Hall of Champions: each saved season's champion, CFP bracket winner and most weeks won, newest first. */
+function hallHtml(yrs) {
+  const rows = yrs.filter(y => champsOf(archives[y]).length).map(y => {
+    const a = archives[y], won = Math.max(0, ...(a.rows || []).map(r => r.won || 0)), most = (a.rows || []).filter(r => won && r.won === won).map(r => r.p);
+    return `<div class="hrow"><b class="hy">${esc(y)}</b><div><span class="hc">\u{1F3C6} ${esc(andList(champsOf(a)))}</span>` +
+      (a.cfpWinner ? `<span>\u{1F3C8} CFP bracket: ${esc(a.cfpWinner)}</span>` : '') +
+      (most.length ? `<span>\u{1F451} Most weeks won: ${esc(andList(most))} (${won})</span>` : '') + '</div></div>';
+  });
+  return rows.length ? `<div class="wzbox hall" style="margin:0 12px 12px"><h4>Hall of Champions</h4>${rows.join('')}</div>` : '';
+}
 function renderPastSeasons() {
   const box = $('#pastseasons'), yrs = Object.keys(archives).sort((a, b) => b - a);
   if (!yrs.length) { box.innerHTML = ''; return; }
-  box.innerHTML = '<div class="wzbox" style="margin:0 12px 12px"><h4>Past seasons</h4>' + yrs.map(y => {
-    const a = archives[y] || {}, rows = a.rows || [], top = rows[0], rk = readRanking({rank: a.rank || {mode: 'total'}});
-    const head = `<b>${esc(y)}</b> ${a.champ ? `\u{1F451} ${esc(a.champ)}` : top ? `Leader: ${esc(top.p)}` : ''}${a.cfpWinner ? ` \u2022 CFP bracket: ${esc(a.cfpWinner)}` : ''}`;
+  box.innerHTML = (extra('hall') ? hallHtml(yrs) : '') + '<div class="wzbox" style="margin:0 12px 12px"><h4>Past seasons</h4>' + yrs.map(y => {
+    const a = archives[y] || {}, rows = a.rows || [], top = rows[0], rk = readRanking({rank: a.rank || {mode: 'total'}}), ch = champsOf(a);
+    const head = `<b>${esc(y)}</b> ${ch.length ? `\u{1F3C6} ${esc(andList(ch))}` : top ? `Leader: ${esc(top.p)}` : ''}${a.cfpWinner ? ` \u2022 CFP bracket: ${esc(a.cfpWinner)}` : ''}`;
     // rows are kept in the order they were ranked when the season was saved, with their rank (n) and number (s) since 2026
     const pts = rk.mode === 'fill' || rk.mode === 'drop', has = v => typeof v === 'number';
     const body = rows.map((r, i) => {
@@ -1757,34 +1986,52 @@ function renderArchiveAdmin() {
   const a = archives[sel.value];
   $('#arstate').textContent = a ? `Saved ${new Date(a.at).toLocaleDateString([], {month: 'short', day: 'numeric', year: 'numeric'})}: ${(a.rows || []).length} players, ${a.weeks || 0} weeks.` : 'Not saved yet.';
 }
-/** Standings for one season, with every week's results loaded first. */
+/** Standings for one season, with every week's results loaded first (players set aside are left off). */
 async function seasonStandings(yr) {
   const was = standSeason;
   standSeason = yr === season ? null : yr;
-  try { await loadSeason(true); return {...computeStandings(seasonWeeks()), weeks: seasonWeeks()}; }
+  try { await loadSeason(true); const r = computeStandings(seasonWeeks()); return {...r, st: r.st.filter(s => !isOut(s.p)), weeks: seasonWeeks()}; }
   finally { standSeason = was; renderStandings(); }
+}
+/** Saves a season's final standings to the archive (with its champion once the Super Bowl is final). */
+async function archiveSeason(yr) {
+  const {st, finals, weeks} = await seasonStandings(yr), rk = ranking(), rn = ranks(st);
+  const rec = {at: Date.now(), weeks: finals, rank: {mode: rk.mode, min: rk.min, fill: rk.fill, drop: rk.drop},
+    rows: st.map((r, i) => ({r, n: rn[i]})).filter(({r}) => r.c + r.l)
+      .map(({r, n}) => ({p: r.p, n: n || 0, s: r.score, c: r.c, l: r.l, d: r.d, won: r.won, perfect: r.perfect, best: r.best}))};
+  if (seasonOver(yr) && rec.rows.length && rec.rows[0].n) { rec.champs = champions(st); rec.champ = rec.champs.join(', '); }
+  if (K && cfp.season === yr && cfp.br && cfp.br.finalTotal !== null && cfp.all) {          // the CFP bracket winner, once the title game is final
+    const lb = K.leaderboard(cfp.br, cfp.all, cfp.s.scoring);
+    if (lb.length) rec.cfpWinner = lb.filter(r => r.rank === 1).map(r => r.name).join(', ');
+  }
+  if (!rec.rows.length) throw new Error(`No finished games with picks in ${yr}.`);
+  await dbCall('PUT', dbBase() + '/archive/' + yr, rec);
+  archives[yr] = rec; setlsl(league, 'archive', archives); render(); renderArchiveAdmin();
+  return {rec, weeks};
 }
 async function saveArchive() {
   const m = $('#armsg'), yr = +$('#arseason').value; m.classList.remove('ok');
   if (archives[yr] && !confirm(`Replace the saved ${yr} standings?`)) return;
   $('#arsave').disabled = true; m.textContent = 'Working\u2026';
   try {
-    const {st, finals, weeks} = await seasonStandings(yr), rk = ranking(), rn = ranks(st);
-    const sb = [5, 4].map(w => LS(`games.${yr}-3-${w}`)).find(l => l && l.length) || [];
-    const rec = {at: Date.now(), weeks: finals, rank: {mode: rk.mode, min: rk.min, fill: rk.fill, drop: rk.drop},
-      rows: st.map((r, i) => ({r, n: rn[i]})).filter(({r}) => r.c + r.l)
-        .map(({r, n}) => ({p: r.p, n: n || 0, s: r.score, c: r.c, l: r.l, d: r.d, won: r.won, perfect: r.perfect, best: r.best}))};
-    if (weekIsFinal(sb) && rec.rows.length && rec.rows[0].n) rec.champ = rec.rows[0].p;
-    if (K && cfp.season === yr && cfp.br && cfp.br.finalTotal !== null && cfp.all) {          // the CFP bracket winner, once the title game is final
-      const lb = K.leaderboard(cfp.br, cfp.all, cfp.s.scoring);
-      if (lb.length) rec.cfpWinner = lb.filter(r => r.rank === 1).map(r => r.name).join(', ');
-    }
-    if (!rec.rows.length) throw new Error(`No finished games with picks in ${yr}.`);
-    await dbCall('PUT', dbBase() + '/archive/' + yr, rec);
-    archives[yr] = rec; renderPastSeasons(); renderArchiveAdmin();
+    const {weeks} = await archiveSeason(yr);
     m.classList.add('ok'); m.textContent = `Saved the ${yr} standings (${weeks.length} weeks).`; adminLog(`Saved the ${yr} season standings`);
   } catch (e) { m.textContent = e.status ? friendly(e) : e.message; }
   $('#arsave').disabled = false;
+}
+/** Once the Super Bowl is final, the season saves itself the next time an administrator opens the app (Admin >
+ *  Season archive can switch this off). Tried once per visit; the CFP bracket winner goes in if the page has it. */
+let autoTried = '';
+async function autoArchive() {
+  const tag = league + season;
+  if (autoTried === tag || archLoaded !== league || !isAdmin() || !extra('autosave') || archives[season] || !seasonOver(season)) return;
+  autoTried = tag;
+  try {
+    if (cfp.s && cfp.s.on && !(cfp.season === season && cfp.all)) await loadCfp(true).catch(() => {});
+    const {rec} = await archiveSeason(season);
+    adminLog(`Saved the ${season} season standings automatically (the Super Bowl is final)${rec.champ ? `: ${rec.champ} is the champion` : ''}`);
+    toast(`The ${season} season is saved under Past seasons`);
+  } catch (e) { /* offline or older rules: the Save button still works */ }
 }
 async function downloadCsv() {
   const m = $('#armsg'), yr = +$('#arseason').value; m.classList.remove('ok'); m.textContent = 'Working\u2026';
@@ -1810,11 +2057,12 @@ async function downloadCsv() {
 function renderTrophies(st, winners, yr) {
   const box = $('#trophies');
   if (!winners.length) { box.innerHTML = ''; return; }
-  const streak = Math.max(0, ...st.map(s => s.best)), sb = [5, 4].map(w => LS(`games.${yr}-3-${w}`)).find(l => l && l.length) || [];   // the Super Bowl was week 5 until 2026
-  const champ = weekIsFinal(sb) && st.length ? st[0].p : null;      // standings are already in rank order
+  const streak = Math.max(0, ...st.map(s => s.best)), champ = new Set(seasonOver(yr) ? champions(st) : []);   // standings are already in rank order
+  const runs = extra('streaks') ? winStreaks(winners).best : {};
   const rows = st.filter(s => s.won || s.perfect || (streak && s.best === streak)).map((s, i) => `<div class="tr" style="--i:${i}"><b>${esc(s.p)}</b><span>` +
-    (s.p === champ ? '<i>&#128081; Season champion</i>' : '') +
-    (s.won ? `<i>&#127942; ${s.won} week${s.won === 1 ? '' : 's'} won</i>` : '') + (s.perfect ? `<i>&#128175; ${s.perfect} perfect week${s.perfect === 1 ? '' : 's'}</i>` : '') +
+    (champ.has(s.p) ? '<i>&#127942; Season champion</i>' : '') +
+    (s.won ? `<i>&#128081; ${s.won} week${s.won === 1 ? '' : 's'} won</i>` : '') + (runs[s.p] ? `<i>&#128081; ${runs[s.p]} weeks won in a row</i>` : '') +
+    (s.perfect ? `<i>&#128175; ${s.perfect} perfect week${s.perfect === 1 ? '' : 's'}</i>` : '') +
     (streak > 2 && s.best === streak ? `<i>&#128293; ${streak} right in a row</i>` : '') + '</span></div>').join('');
   box.innerHTML = `<div class="wzbox" style="margin:0 12px 12px"><h4>Trophy case</h4>${rows}` +
     `<div class="wkw">${winners.slice().reverse().map(w => `<span>${esc(weekLabel(w.key))}: <b>${w.names.map(esc).join(', ')}</b> (${w.best}${w.diff !== undefined ? `, ${fmtDiff({d: w.diff})}` : ''})</span>`).join('')}</div></div>`;
@@ -1899,7 +2147,7 @@ async function loadSeason(force) {
     } catch (e) { /* offline: keep what is saved */ }
   }
   seasonBusy = false;
-  renderStandings();
+  render();                                            // the crown, the winner card and the champion use these results too
 }
 
 const TABS = ['live', 'picks', 'score', 'stand', 'prof', 'admin'];   // tab bar order, left to right (Profile and Admin open from your name)
@@ -3052,7 +3300,7 @@ const markSeen = k => setLS('seen.' + k + '.' + (auth ? auth.user : ''), Date.no
 // perfect week, or picks their CFP national champion. Each league's administrator switches them on or off
 // (Admin > Celebrations, /leagues/<db>/settings/fx); all are on unless switched off. Each shows once per player
 // and phone, and phones set to reduce motion get the message without confetti.
-const FX = ['allset', 'won', 'perfect', 'champ'];
+const FX = ['allset', 'won', 'perfect', 'champ', 'season'];
 const fxOn = k => ((lgSettings.fx || {})[k]) !== false;
 const labelOf = key => { const [, t, w] = key.split('-').map(Number), p = PERIODS.find(x => x.type === t && x.week === w); return p ? p.label : weekLabel(key); };
 /** Finishing the week's picks: confetti in the colors of the teams picked, and the all-set card springs in. */
@@ -3074,11 +3322,15 @@ function celebrate({icon, title, text, colors, logo}) {
   setTimeout(() => { const b = box.querySelector('.btn'); if (b) b.focus(); }, 50);
   confetti(colors, {from: 'center', count: 170});
 }
-$('#cele').addEventListener('click', e => { if (e.target.closest('[data-celeok]')) { $('#cele').classList.add('hide'); $('#cele').innerHTML = ''; } });
+$('#cele').addEventListener('click', e => {
+  if (!e.target.closest('[data-celeok]')) return;
+  $('#cele').classList.add('hide'); $('#cele').innerHTML = '';
+  setTimeout(() => { if (screen === 'app' && mode === 'nfl') renderStandings(); }, 400);   // a celebration that waited its turn
+});
 /** After the latest week is final: a perfect week, or winning it, gets a celebration (once, and only within a week). */
 function weekFx(winners) {
   const me = myProfile(), w = winners.at(-1);
-  if (!me || !w || standSeason || mode !== 'nfl' || screen !== 'app' || !$('#cele').classList.contains('hide')) return;
+  if (!me || !w || standSeason || mode !== 'nfl' || screen !== 'app' || !$('#cele').classList.contains('hide') || seasonCardDue()) return;
   const list = weekGames(w.key), end = Math.max(0, ...list.map(g => Date.parse(g.date) || 0));
   if (Date.now() - end > 7 * 86400e3 || seen('fx.week.' + w.key)) return;
   let c = 0, n = 0;
@@ -3090,8 +3342,34 @@ function weekFx(winners) {
   const colors = [...new Set(list.map(g => { const p = picks[`${me}|${w.key}|${g.id}`]; return p === g.away.abbr ? g.away.color : p === g.home.abbr ? g.home.color : null; }).filter(Boolean))];
   if (perfect) celebrate({icon: '\u{1F4AF}', title: 'Perfect week!', colors,
     text: `You got all ${n} games right in ${label}${w.names.includes(me) ? (others.length ? `, and shared the week with ${others.join(', ')}` : ', and won the week') : ''}.`});
-  else celebrate({icon: '\u{1F3C6}', title: `You won ${label}!`, colors,
+  else celebrate({icon: '\u{1F451}', title: `You won ${label}!`, colors,
     text: `${c} of ${n} right${others.length ? `, tied with ${others.join(', ')}` : w.diff !== undefined ? `, and you won the tiebreaker with ${fmtDiff({d: w.diff})}` : ', the most in the league'}.`});
+}
+/** The season is over (the Super Bowl is final): the champion gets the trophy, and everyone else a card saying who won
+ *  (once each, within three weeks). Waits until every week's results are on the phone, so the champion is right. */
+const ordinal = n => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
+const scoreWords = (s, rk) => rk.mode === 'pct' ? `a ${fmtScore(s, 'pct')} Pct since joining` : rk.mode === 'total' ? `${s.score} correct picks` : `${s.score} points`;
+/** The season's card is still to come (the Super Bowl just finished): it goes before the week's own celebration. */
+function seasonCardDue() {
+  if (!fxOn('season') || !seasonOver(season) || seen('fx.season.' + season)) return false;
+  return Date.now() - Math.max(0, ...sbGames(season).map(g => Date.parse(g.date) || 0)) <= 21 * 86400e3;
+}
+function seasonFx() {
+  const me = myProfile();
+  if (!me || !fxOn('season') || standSeason || mode !== 'nfl' || screen !== 'app' || !$('#cele').classList.contains('hide') || !seasonOver(season)) return;
+  const end = Math.max(0, ...sbGames(season).map(g => Date.parse(g.date) || 0));
+  if (Date.now() - end > 21 * 86400e3 || seen('fx.season.' + season)) return;
+  if (!curWeeks().every(k => weekIsFinal(weekGames(k)))) { loadSeason(false); return; }
+  seasonNow();                                          // from every week's results, just loaded
+  const champs = champsOf(archives[season]).length ? champsOf(archives[season]) : champions(reign.st);
+  if (!champs.length) return;
+  markSeen('fx.season.' + season);
+  const st = reign.st.filter(s => s.c + s.l), rn = ranks(st), i = st.findIndex(s => s.p === me), row = st[i], gold = ['#ffd76a', '#f59e0b', '#fde68a'];
+  if (champs.includes(me)) celebrate({icon: '\u{1F3C6}', colors: gold, title: champs.length > 1 ? `You share the ${season} title!` : `You're the ${season} champion!`,
+    text: `You finished first${row ? ` with ${scoreWords(row, ranking())}` : ''}${row && row.won ? ` and ${row.won} week${row.won === 1 ? '' : 's'} won` : ''}.` +
+      (extra('defend') ? ' Enjoy the trophy beside your name all next season.' : '')});
+  else celebrate({icon: '\u{1F3C6}', colors: gold, title: `${andList(champs)} ${champs.length > 1 ? 'share the' : 'is your'} ${season} ${champs.length > 1 ? 'title' : 'champion'}`,
+    text: (row && rn[i] ? `You finished ${ordinal(rn[i])} of ${st.length}. ` : '') + 'See you next season!'});
 }
 function renderHowto() {
   const box = $('#howto'), show = mine(profile) && !seen('howto') && !offseason;
@@ -3113,6 +3391,13 @@ async function openHelp(section) {
     `<p><b>Points.</b> Every correct pick is one point. A tied game counts for nobody.</p>` +
     `<p id="h-rank"><b>Standings.</b> ${esc(rankHelp(ranking()))} Your league's administrator chooses how the standings rank.</p>` +
     `<p><b>Week winner.</b> Whoever has the most correct picks once every game of the week is final. A tie goes to +/\u2212 for the week: each pick adds the points its team won by or subtracts the points it lost by, and a game you didn't pick counts as a loss by its margin, so skipping never helps. Still tied: they share the week. (The tiebreaker started with Week 12 of 2026; ties before then were shared.) The trophy case counts weeks won, perfect weeks and the longest run of correct picks.</p>` +
+    (() => {                                          // the competition extras this league has switched on
+      const b = [extra('crown') && '\u{1F451} marks the latest week\'s winner', extra('defend') && '\u{1F3C6} the defending champion',
+        extra('lone') && '\u26A1 on the Scorecard is a pick nobody else made (it glows if it wins)', extra('hot') && '\u{1F525} and \u{1F9CA} on Standings are players hot or cold over the last three weeks'].filter(Boolean);
+      const w = [extra('race') && 'During the games, the Week race on the Scorecard shows who would win if they ended now, who can still win and what each player needs.',
+        extra('awards') && 'Once a week is final, the Weekly awards name the Upset of the week (a winning pick few made) and the Ouch (a pick most of the league got wrong).'].filter(Boolean);
+      return b.length || w.length ? `<p><b>Bragging rights.</b> ${b.length ? esc(b.join('; ').replace(/^./, c => c.toUpperCase())) + '. ' : ''}${esc(w.join(' '))}</p>` : '';
+    })() +
     (namesCfg().on && Object.keys(teamNames).length ? `<p><b>Team names.</b> Your league has custom team names. ${namesCfg().force && teamNames[namesCfg().force] ? "Your league's administrator has chosen the names everyone sees." : 'Choose which names you see on this phone from the chip at the top of the NFL page.'} The real name shows in small print underneath, and your picks stay the same whichever names you see.</p>` : '') +
     `<p><b>Seeing other picks.</b> ${hidden ? "In this league, everyone's picks stay hidden until each game kicks off." : "Everyone's picks show on the Scorecard as soon as they're made."} Tap a name on the Scorecard or Standings to compare their picks with yours.</p>` +
     `<p><b>Preseason.</b> Preseason picks count only toward their own rankings, not the season.</p></section>` +
@@ -3424,7 +3709,7 @@ function compareHtml(other, key) {
   }
   const {st} = computeStandings(seasonWeeks()), rec = n => { const s = st.find(x => x.p === n); return s ? `${s.c}-${s.l}` : '0-0'; };
   const i = Math.max(0, weeks.indexOf(key)), k = weeks[i];
-  let html = `<div class="tiles"><div class="tile"><span>You</span><b>${rec(me)}</b></div><div class="tile"><span>${esc(other)}</span><b>${rec(other)}</b></div>` +
+  let html = `<div class="tiles"><div class="tile"><span>You${badges(me)}</span><b>${rec(me)}</b></div><div class="tile"><span>${esc(other)}${badges(other)}</span><b>${rec(other)}</b></div>` +
     `<div class="tile"><span>Picked the same</span><b>${both ? Math.round(same / both * 100) + '%' : '\u2014'}</b><small>of ${both} game${both === 1 ? '' : 's'} you both picked</small></div>` +
     `<div class="tile"><span>When you differed</span><b>${mine2}\u2013${theirs}</b><small>right: you \u2013 ${esc(other)}</small></div></div>`;
   if (!k) return html + '<p class="muted">No picks to compare yet this season.</p>';
@@ -3572,6 +3857,7 @@ $('#pv-hide').addEventListener('change', savePickPrivacy);
 $('#rkbox').addEventListener('change', e => { if (e.target.closest('.rkopts, #rkjoin')) rankChanged(e); });
 $('#rksave').addEventListener('click', saveRanking);
 $('#fxbox').addEventListener('change', e => { if (e.target.matches('[data-fx]')) saveFx(e.target); });
+$('#admbox').addEventListener('change', e => { if (e.target.matches('[data-cx]')) saveCx(e.target); });
 $('#rulesbtn').onclick = () => { if (confirm('Install the latest database rules from the app? This replaces the rules in Firebase.')) checkRules(true); };
 $('#newdb').addEventListener('keydown', e => { if (e.key === 'Enter') createDatabase(); });
 $('#ns-now').onclick = sendReminderNow;
@@ -3581,6 +3867,8 @@ $('#ns-leads').addEventListener('click', e => {
   b.classList.toggle('on');
 });
 $('#plist').addEventListener('click', e => {
+  const ap = e.target.closest('[data-ap]'); if (ap) { openAdminPicks(ap.dataset.ap); return; }
+  const ina = e.target.closest('[data-ina]'); if (ina) { toggleInactive(ina.dataset.ina); return; }
   const k = e.target.closest('[data-pw]'); if (k) { adminResetPassword(k.dataset.pw); return; }
   const rn = e.target.closest('[data-rn]'); if (rn) { renamePlayer(rn.dataset.rn); return; }
   const b = e.target.closest('[data-del]'); if (b) deleteProfile(b.dataset.del);

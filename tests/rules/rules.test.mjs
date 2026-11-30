@@ -57,7 +57,9 @@ test('the administrator is the login with the mark, not a username', async () =>
   await assertSucceeds(read(as.admin, 'emails'));
   await assertSucceeds(read(as.admin, 'leagues/family'));
   await assertSucceeds(as.admin.ref(`leagues/family/picks/${W}/Sam/2`).remove());           // may delete a player's pick
-  await assertFails(write(as.admin, `leagues/family/picks/${W}/Sam/2`, 'NYG'));            // but not make one for them
+  await assertSucceeds(write(as.admin, `leagues/family/picks/${W}/Sam/2`, 'NYG'));         // and make or change one before kickoff
+  await assertFails(write(as.admin, `leagues/family/picks/${W}/Sam/1`, 'KC'));             // but not after it
+  await assertFails(write(as.admin, `leagues/family/picks/${W}/Nobody/2`, 'NYG'));         // only for a player on the list
   await assertFails(write(as.dakotaUnmarked, 'leagues/family/profiles/Kim', true));
   await assertFails(read(as.dakotaUnmarked, 'emails'));
   await assertFails(write(as.alex, 'leagues/family/profiles/Kim', true));
@@ -100,12 +102,34 @@ test('how standings rank players: only the administrator changes it, with known 
 
 test('celebrations: the administrator switches each one on or off', async () => {
   const set = 'leagues/family/settings';
-  await assertSucceeds(write(as.admin, set + '/fx', {allset: true, won: false, perfect: true, champ: false}));
+  await assertSucceeds(write(as.admin, set + '/fx', {allset: true, won: false, perfect: true, champ: false, season: true}));
   await assertSucceeds(write(as.admin, set + '/fx/won', true));
   await assertFails(write(as.admin, set + '/fx', {allset: 'yes'}));
   await assertFails(write(as.admin, set + '/fx', {confetti: true}));
   await assertFails(write(as.alex, set + '/fx/won', false));
   await assertSucceeds(read(as.alex, set + '/fx'));
+});
+
+test('competition extras: the administrator switches each one on or off', async () => {
+  const set = 'leagues/family/settings';
+  await assertSucceeds(write(as.admin, set + '/extras', {crown: true, race: false, autosave: true}));
+  await assertSucceeds(write(as.admin, set + '/extras/hot', false));
+  await assertFails(write(as.admin, set + '/extras/hot', 'no'));
+  await assertFails(write(as.admin, set + '/extras/Bad-Key', true));
+  await assertFails(write(as.alex, set + '/extras/crown', false));
+  await assertSucceeds(read(as.alex, set + '/extras'));
+});
+
+test('inactive players: set aside by the administrator, and they can\'t pick until they\'re back', async () => {
+  const set = 'leagues/family/settings';
+  await assertFails(write(as.sam, set + '/inactive/Sam', true));
+  await assertFails(write(as.admin, set + '/inactive/Sam', false));
+  await assertSucceeds(write(as.admin, set + '/inactive/Sam', true));
+  await assertFails(write(as.sam, `leagues/family/picks/${W}/Sam/3`, 'MIA'));
+  await assertSucceeds(read(as.sam, 'leagues/family/profiles'));                    // they can still open the league
+  await assertSucceeds(as.admin.ref(set + '/inactive/Sam').remove());
+  await assertSucceeds(write(as.sam, `leagues/family/picks/${W}/Sam/3`, 'MIA'));
+  await assertSucceeds(read(as.alex, set));
 });
 
 test('team names: the administrator keeps naming profiles, the league reads them', async () => {

@@ -113,6 +113,7 @@
   <main>
     <div id="wkbanner" class="wkbanner hide"></div>
     <section id="picks" class="view">
+      <div id="wincard" class="hide"></div>
       <div id="pnote" class="pnote hide"></div>
       <div id="howto" class="hide"></div>
       <div id="lockbar" class="lockbar hide"></div>
@@ -128,6 +129,7 @@
       <div id="sctitle"></div>
       <div id="leader"></div>
       <div id="scnote"></div>
+      <div id="scextra"></div>
       <div class="tw sc"><table id="sctable"></table></div>
     </section>
     <section id="stand" class="view hide">
@@ -202,7 +204,7 @@
         <div class="pills ptabs hide" role="tablist"><button type="button" data-ptab="prof">Profile</button><button type="button" data-ptab="admin" class="on">Admin</button></div>
         <div class="wzbox">
           <h3 style="margin:0">Players in <span id="nulg2"></span></h3>
-          <p style="margin:4px 0 0;color:var(--muted);font-size:13px">&#128273; sets a new password, &#9998; renames, &times; removes a player.</p>
+          <p style="margin:4px 0 0;color:var(--muted);font-size:13px">&#127944; makes or changes their picks, &#9208; sets them aside (inactive), &#128273; sets a new password, &#9998; renames, &times; removes a player.</p>
           <ul class="plist" id="plist"></ul>
         </div>
         <div class="wzbox pfform" id="addbox">
@@ -271,7 +273,26 @@
           <label class="sw"><input type="checkbox" data-fx="won"><span>A player wins the week</span></label>
           <label class="sw"><input type="checkbox" data-fx="perfect"><span>A player gets every game right in a week</span></label>
           <label class="sw"><input type="checkbox" data-fx="champ"><span>A player picks their CFP national champion</span></label>
+          <label class="sw"><input type="checkbox" data-fx="season"><span>The season ends: a trophy for the champion, and a card for everyone saying who won</span></label>
           <div class="err" id="fxmsg"></div>
+        </div>
+        <div class="wzbox ns" id="cxbox">
+          <h3 style="margin:0">Competition</h3>
+          <p class="muted" style="margin:4px 0 0">Extras for <b id="cxlg"></b>. Each one saves right away.</p>
+          <h4>Week winner</h4>
+          <label class="sw"><input type="checkbox" data-cx="crown"><span>&#128081; beside the latest week's winner (Scorecard, Standings, Compare) until the next week is final</span></label>
+          <label class="sw"><input type="checkbox" data-cx="card"><span>A card on Picks for everyone saying who won the week, with their best call (for 4 days)</span></label>
+          <label class="sw"><input type="checkbox" data-cx="gold"><span>Gold column on the Scorecard for the week's winner</span></label>
+          <label class="sw"><input type="checkbox" data-cx="streaks"><span>Weeks won in a row (trophy case and the winner card)</span></label>
+          <h4>During the week</h4>
+          <label class="sw"><input type="checkbox" data-cx="race"><span>Week race on the Scorecard: who would win if games ended now, who can still win, and what each player needs</span></label>
+          <label class="sw"><input type="checkbox" data-cx="lone"><span>&#9889; on a pick nobody else made (glowing if it wins)</span></label>
+          <label class="sw"><input type="checkbox" data-cx="awards"><span>Weekly awards once the week is final: Upset of the week and Ouch (Scorecard and the results email)</span></label>
+          <h4>Season</h4>
+          <label class="sw"><input type="checkbox" data-cx="hot"><span>&#128293; / &#129482; on Standings for players hot or cold over the last 3 weeks</span></label>
+          <label class="sw"><input type="checkbox" data-cx="defend"><span>&#127942; beside the defending champion's name all next season</span></label>
+          <label class="sw"><input type="checkbox" data-cx="hall"><span>Hall of Champions on Standings (from the season archive)</span></label>
+          <div class="err" id="cxmsg"></div>
         </div>
         <div class="wzbox">
           <h3 style="margin:0">Player emails</h3>
@@ -339,6 +360,7 @@
           <label class="row2"><span>Season</span><select id="arseason" aria-label="Season"></select></label>
           <p class="muted" id="arstate" style="margin:4px 0 8px"></p>
           <div class="wzfoot" style="margin-top:0"><button class="btn" id="arsave" type="button">Save final standings</button><button class="btn alt" id="arcsv" type="button">Download CSV</button></div>
+          <label class="sw"><input type="checkbox" data-cx="autosave"><span>Save the season automatically once the Super Bowl is final (the next time an administrator opens the app)</span></label>
           <div class="err" id="armsg"></div>
         </div>
         <div class="wzbox">

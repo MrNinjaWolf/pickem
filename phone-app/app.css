@@ -43,13 +43,11 @@ body::before{content:"";position:fixed;z-index:21;top:0;left:0;right:0;height:en
 .tabs button{position:relative;z-index:1;padding:9px 4px;border:0;background:none;color:var(--muted);font-weight:700;font-size:14px;border-radius:10px;transition:color .25s}
 .tabs button.on{color:#fff}
 .tabind{position:absolute;z-index:0;top:4px;bottom:4px;left:4px;width:calc((100% - 8px) / var(--n,3));border-radius:10px;background:linear-gradient(135deg,rgba(239,68,68,.95),rgba(185,28,28,.95));box-shadow:0 6px 16px rgba(239,68,68,.3);transition:transform .5s var(--glide),width .5s var(--glide),opacity .3s;will-change:transform}
-.statusrow{display:flex;justify-content:space-between;align-items:center;gap:8px;max-width:760px;margin:0 auto;padding:10px 16px 0;font-size:12px;color:var(--muted)}
 .linkbtn{border:0;background:none;color:var(--muted);font-weight:700;font-size:12px;padding:4px 2px;transition:color .2s}
 .linkbtn:active{color:#fff}
-.linkbtn.spin .ic{display:inline-block;animation:spin .7s linear infinite}
 main{max-width:760px;margin:0 auto}
 /* ---------- iPhone Duo (unfolded) */
-html.duo .toprow,html.duo #appnav,html.duo .statusrow,html.duo main{max-width:none}
+html.duo .toprow,html.duo #appnav,html.duo main{max-width:none}
 .duo2{display:grid;grid-template-columns:minmax(210px,40%) 1fr;gap:12px;align-items:start}
 #games .duo2{padding:4px 12px 40px}
 .duo2 .dlist{position:sticky;top:calc(var(--hdr,150px) + 8px);max-height:calc(100vh - var(--hdr,150px) - 24px);overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding-bottom:8px;-webkit-overflow-scrolling:touch}
@@ -255,6 +253,7 @@ select option{color:#000}
 #scnote:empty{display:none}
 #leader{margin:8px 16px 12px;display:inline-block;padding:6px 12px;border-radius:999px;background:rgba(255,197,61,.12);border:1px solid rgba(255,197,61,.3);color:var(--gold);font-weight:700;font-size:13px}
 .tw{overflow-x:auto;margin:0 12px 56px;border-radius:var(--radius);border:1px solid var(--line);background:var(--surface);box-shadow:var(--shadow);-webkit-overflow-scrolling:touch}
+#stand > .tw{margin-bottom:12px}                      /* the cards below follow on; 56px is for the end of the Scorecard */
 table{border-collapse:separate;border-spacing:0;width:100%;min-width:max-content}
 th,td{padding:10px 12px;text-align:center;white-space:nowrap;font-size:14px;font-variant-numeric:tabular-nums}
 th{position:sticky;top:0;background:#141f36;color:var(--muted);font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;border-bottom:1px solid var(--line)}
@@ -389,7 +388,8 @@ td.neg{color:var(--bad)}
 
 /* ---------- season stats */
 .tr{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid var(--line);font-size:14px}
-.tr i{font-style:normal;margin-left:10px;font-size:13px;font-weight:700}
+.tr span{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px 12px}
+.tr i{font-style:normal;font-size:13px;font-weight:700;white-space:nowrap}
 .wkw{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .wkw span{font-size:12px;background:var(--surface2);border-radius:999px;padding:5px 10px;color:var(--muted)}
 .wkw b{color:var(--gold)}
@@ -411,7 +411,8 @@ td.neg{color:var(--bad)}
 .tlist div.t{display:flex;align-items:center;gap:8px;padding:4px 0}
 .tlist img{width:22px;height:22px;object-fit:contain}
 .tlist .rec{margin-left:auto;font-weight:800;font-variant-numeric:tabular-nums}
-#mystats{padding:0 12px 56px}
+#mystats{padding:0 12px 12px}
+#stand{padding-bottom:44px}                           /* room at the end of Standings, whatever comes last */
 
 /* ---------- profile */
 .profhead{display:flex;align-items:center;gap:14px}
@@ -431,8 +432,6 @@ td.neg{color:var(--bad)}
 .login input{width:100%}
 .login .btn{width:100%;margin-top:20px;padding:14px}
 .err{min-height:20px;margin-top:12px;color:var(--bad);font-size:14px}
-.sect{margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
-.sect h3{margin:0 0 4px;font-size:16px}
 .row{display:flex;gap:8px;margin-top:16px}
 .row .btn{flex:1}
 .addrow{display:flex;gap:8px;margin-top:10px}
@@ -857,6 +856,52 @@ div.rvteam:active{transform:none;box-shadow:inherit}
 .tnsave{min-height:18px;margin:6px 2px 8px;font-size:12px;color:var(--green)}
 .tnsave.bad{color:var(--bad)}
 .tnnav .btn{flex:1}
+/* ---------- competition extras: crowns and trophies, hot and cold, lone wolves, the gold column, the week race and
+   awards, the winner card, the Hall of Champions; inactive players and the administrator's picks sheet */
+.bdg{display:inline-block;margin-left:4px;font-size:13px;line-height:1;vertical-align:1px}
+#sctable th .bdg{margin:0 3px 0 0}
+.heat{display:inline-block;margin-left:4px;font-size:13px;line-height:1;vertical-align:1px}
+tr.np td{opacity:.5}
+#sctable th.np,#sctable td.np{opacity:.45}
+#sctable th.wcol{color:var(--gold);box-shadow:inset 0 3px 0 var(--gold)}
+#sctable td.wcol{position:relative}
+#sctable th.wcol::after,#sctable td.wcol::after{content:"";position:absolute;inset:0;border-left:2px solid var(--gold);border-right:2px solid var(--gold);pointer-events:none}
+#sctable tbody tr:last-child td.wcol::after{border-bottom:2px solid var(--gold)}
+td.pk .wolf{position:absolute;top:4px;right:4px;font-size:10px;line-height:1;filter:drop-shadow(0 1px 1px rgba(0,0,0,.6))}
+td.pk.lone.ok{box-shadow:inset 0 0 0 2px var(--green),inset 0 0 14px rgba(255,215,106,.85)}
+td.pk.lone.ok .wolf{animation:wolf 1.6s var(--ease) infinite}
+@keyframes wolf{50%{transform:scale(1.35)}}
+.scx{margin:0 12px 12px;padding:10px 14px;border-radius:var(--radius);border:1px solid var(--line);background:var(--surface)}
+.scx h4{margin:0 0 6px;font-size:11px;color:var(--muted);letter-spacing:.12em;text-transform:uppercase}
+.scx p{margin:4px 0 0;font-size:13px;line-height:1.45}
+.scx p:first-of-type{margin-top:0}
+.scx.awards p{display:flex;gap:8px;align-items:flex-start}
+.scx .aw{font-size:16px;line-height:1.2}
+.wincard{position:relative;display:flex;gap:12px;align-items:flex-start;margin:12px 12px 0;padding:12px 40px 12px 14px;border-radius:var(--radius);
+  border:1px solid rgba(255,197,61,.45);background:linear-gradient(150deg,rgba(255,197,61,.16),var(--surface) 75%);animation:rise .45s var(--spring) both}
+.wincard .wci{font-size:28px;line-height:1;animation:pop .6s var(--spring) .15s both}
+.wincard .wct{display:flex;flex-direction:column;gap:3px;min-width:0}
+.wincard .wct b{color:var(--gold);font-size:16px}
+.wincard .wct span{font-size:13px;color:var(--muted)}
+.wincard .linkbtn{align-self:flex-start;margin-top:2px;padding-left:0;color:var(--gold);font-size:13px}
+.wincard .wcx{position:absolute;top:6px;right:6px;width:30px;height:30px}
+.hall .hrow{display:flex;gap:12px;padding:8px 0;border-top:1px solid var(--line);font-size:13px}
+.hall .hrow:first-of-type{border-top:0;padding-top:0}
+.hall .hy{font-size:16px;color:var(--gold);min-width:42px}
+.hall .hrow div{display:flex;flex-direction:column;gap:2px;color:var(--muted)}
+.hall .hc{color:var(--text);font-weight:800;font-size:15px}
+.plist li.out .nm,.plist li.out .av{opacity:.5}
+.aplist{display:flex;flex-direction:column;gap:6px}
+.aprow{display:grid;grid-template-columns:76px 1fr 14px 1fr 44px;gap:6px;align-items:center;padding:6px 8px;border-radius:12px;background:var(--surface);border:1px solid var(--line)}
+.aprow.locked{grid-template-columns:76px 1fr auto;opacity:.6}
+.aprow .apk{font-size:11px;color:var(--muted);line-height:1.2}
+.aprow .at{color:var(--muted);text-align:center;font-size:12px}
+.aprow .apl{font-size:13px}
+.apt{display:flex;align-items:center;justify-content:center;gap:6px;min-height:40px;border-radius:10px;border:1px solid var(--line);background:var(--surface2);color:var(--text);transition:background .2s,border-color .2s}
+.apt img{width:22px;height:22px;object-fit:contain}
+.apt.on{background:color-mix(in srgb,var(--c) 55%,transparent);border-color:var(--gold);box-shadow:0 0 0 1px var(--gold)}
+.aprow .linkbtn{font-size:12px}
+
 /* Reduce Motion: nothing slides, springs or keeps pulsing; things fade in instead */
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{animation-iteration-count:1!important;scroll-behavior:auto!important}
@@ -885,6 +930,7 @@ div.rvteam:active{transform:none;box-shadow:inherit}
   @keyframes sheetUp{from{opacity:0}to{opacity:1}}
   @keyframes sheetDown{to{opacity:0}}
   @keyframes spin{from{opacity:.6}to{opacity:1}}
+  @keyframes wolf{from{transform:none}to{transform:none}}
   @keyframes draw{from{stroke-dashoffset:0}to{stroke-dashoffset:0}}
   @keyframes growUp{from{opacity:0}to{opacity:1}}
   @keyframes shine{from{transform:translateX(-120%)}to{transform:translateX(-120%)}}
