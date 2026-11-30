@@ -3394,7 +3394,7 @@ async function openHelp(section) {
     (() => {                                          // the competition extras this league has switched on
       const b = [extra('crown') && '\u{1F451} marks the latest week\'s winner', extra('defend') && '\u{1F3C6} the defending champion',
         extra('lone') && '\u26A1 on the Scorecard is a pick nobody else made (it glows if it wins)', extra('hot') && '\u{1F525} and \u{1F9CA} on Standings are players hot or cold over the last three weeks'].filter(Boolean);
-      const w = [extra('race') && 'During the games, the Week race on the Scorecard shows who would win if they ended now, who can still win and what each player needs.',
+      const w = [extra('race') && 'During the games, the Week race on the Scorecard shows who would win if they ended now, who can still win (counting the +/\u2212 tiebreaker: a tie on correct picks you can no longer win on +/\u2212 puts you out) and what each player needs.',
         extra('awards') && 'Once a week is final, the Weekly awards name the Upset of the week (a winning pick few made) and the Ouch (a pick most of the league got wrong).'].filter(Boolean);
       return b.length || w.length ? `<p><b>Bragging rights.</b> ${b.length ? esc(b.join('; ').replace(/^./, c => c.toUpperCase())) + '. ' : ''}${esc(w.join(' '))}</p>` : '';
     })() +

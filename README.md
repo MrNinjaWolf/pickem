@@ -115,7 +115,10 @@ sees (useful if a future model needs the numbers adjusted in `duoScreen()` in `p
   - **Gold column** on the Scorecard for the week's winner once the week is final.
   - **Weeks won in a row** in the trophy case (and on the winner card).
   - **Week race** on the Scorecard while the week is being played: who would win if the games being played ended now,
-    who can still win (or tie, which +/- would decide), who's out, who has clinched, and the teams each player needs.
+    who can still win, who's out, who has clinched, and the teams each player needs. It counts the +/- tiebreaker: when
+    players could finish level on correct picks, any final margin is possible in the unfinished games, so a player
+    only stays in if they can still come out ahead (or level) on +/-, and a player who can't lose on +/- has clinched
+    (`weekRace` in `pickem-core.js`).
     With pick privacy on, the part that needs picks waits until every game has kicked off.
   - **⚡ Lone-wolf picks:** a team only one player picked, in a game three or more picked; it glows if it wins.
   - **Weekly awards** once a week is final, on the Scorecard and in the results email: Upset of the week (the winning
