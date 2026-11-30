@@ -1,6 +1,7 @@
 // NFL Pick'Em web app. Loaded by index.html as a module; the logic shared with the email job is in pickem-core.js.
 import {ESPN_NFL, periodsFrom, periodOrder as order, weekOrder, isPreKey as isPre, weekLabel, parseGame, winner, byDate, weekIsFinal,
-  computeStandings as standingsOf, ranks, fmtPct, fmtDiff, fmtScore, readRanking, RANK_DEFAULT, teamLogo, lightLogo, weekWinners} from './pickem-core.js';
+  computeStandings as standingsOf, ranks, fmtPct, fmtDiff, fmtScore, readRanking, RANK_DEFAULT, teamLogo, lightLogo, teamColor, weekWinners,
+  namesProfile, NFL_DIVISIONS} from './pickem-core.js';
 import {reduced, replay, confetti, countUp, flip} from './fx.js';
 const $ = s => document.querySelector(s);
 const ESPN = ESPN_NFL + '/scoreboard';
@@ -33,6 +34,21 @@ let firstAdmin = LS('admin') || '';
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const cmp = (a, b) => a.localeCompare(b, undefined, {sensitivity: 'base'});
 const clean = s => String(s).replace(/[\t\r\n|.$#\[\]\/"\\]/g, ' ').trim().slice(0, 24);
+// ---------------------------------------------------------------- custom team names (Admin > Team names)
+// A league's naming profiles change the full team names on the Picks cards (the real name shows underneath). Which
+// profile a player sees: pickem-core.js namesProfile (off, forced, their own choice on this phone, the league default).
+let teamNames = {};                                   // this league's profiles: {id: {name, teams: {DET: 'Detroit Tigers'}}}
+const namesCfg = () => lgSettings.names || {};
+const myNamesKey = () => 'names.' + league + '.' + (auth ? auth.user : '');
+const myNames = () => LS(myNamesKey());               // a profile id, 'regular', or nothing (the league default)
+const namesNow = () => namesProfile(namesCfg(), teamNames, myNames());
+const renamed = id => Object.values(((teamNames[id] || {}).teams) || {}).filter(v => String(v).trim()).length;
+/** A team's name as this player sees it: name, and real (the real name, when a custom one is shown). */
+function nameOf(t) {
+  const id = namesNow(), custom = id ? String((((teamNames[id] || {}).teams) || {})[t.abbr] || '').trim() : '';
+  return custom && custom !== t.name ? {name: custom, real: t.name} : {name: t.name, real: ''};
+}
+const nameHtml = t => { const n = nameOf(t); return `<span class="nm">${esc(n.name)}</span>` + (n.real ? `<span class="real">${esc(n.real)}</span>` : ''); };
 /** Shimmering placeholders while something loads: n blocks of a kind (sk-card, sk-lcard, sk-box, sk-row). */
 const skel = (n, cls, label = 'Loading') => `<div class="skels" role="status" aria-label="${esc(label)}">` + Array.from({length: n}, (_, i) => `<div class="skel ${cls}" style="--i:${i}"></div>`).join('') + '</div>';
 const liveSkeleton = () => skel(3, 'sk-lcard', 'Loading live scores');
@@ -293,6 +309,12 @@ function pull() {
       await sendOutbox(lg);
       const [prof, st] = await Promise.all([dbCall('GET', base + '/profiles'), dbCall('GET', base + '/settings').catch(() => undefined)]);
       const sets = st === undefined ? lgSettings : st || {};          // couldn't read the settings: keep the last ones
+      if ((sets.names && sets.names.on) || isAdmin()) {               // the league's team names, when they're in use
+        const nm = await dbCall('GET', base + '/names').catch(() => undefined);
+        if (nm !== undefined && lg === league && JSON.stringify(nm || {}) !== JSON.stringify(teamNames)) {
+          teamNames = nm || {}; setlsl(lg, 'names', teamNames); if (sets === lgSettings) { render(); renderNamesAdmin(); }
+        }
+      }
       if (sets.hidePicks) closeStream();
       const tree = streaming() ? {picks: stream.tree, hidden: {}} : await picksTree(lg, base, sets);
       if (lg !== league) return 'stale';
@@ -370,7 +392,7 @@ function showScreen(s) {
   ['login', 'noaccess', 'needemail', 'resetpw', 'app'].forEach(n => $('#' + n).classList.toggle('hide', n !== s));
   $('#hdrright').classList.toggle('hide', s === 'login' || s === 'resetpw');
   $('#appnav').classList.toggle('hide', s !== 'app');
-  updateModeSwitch(); checkDuo();
+  updateModeSwitch(); updateNamesChip(); checkDuo();
 }
 /** The database URL and API key come from the site's Netlify settings (/api/config), else from the last
  *  copy saved on this device. */
@@ -458,6 +480,7 @@ async function enterLeague(id) {
   closeStream();
   league = id; setLS('league', id); autoView();
   profiles = lsl(id, 'profiles') || []; picks = lsl(id, 'picks') || {}; hidden = lsl(id, 'hidden') || {}; lgSettings = lsl(id, 'settings') || {};
+  teamNames = lsl(id, 'names') || {};
   profile = myProfile();
   showScreen('app');
   if (!isAdmin() && !$('#admin').classList.contains('hide')) showTab('picks');
@@ -1024,7 +1047,7 @@ function renderAdmin() {
   if (!isAdmin()) return;
   $('#nulg').textContent = league; $('#nulg2').textContent = league; $('#dbcur').textContent = league; $('#pvlg').textContent = league;
   if (!$('#pv-hide').disabled) $('#pv-hide').checked = !!lgSettings.hidePicks;     // not while it's being saved
-  renderRanking(); renderFxAdmin();
+  renderRanking(); renderFxAdmin(); renderNamesAdmin();
   $('#plist').innerHTML = profiles.length ? profiles.map((p, i) =>
     `<li style="animation-delay:${i * 30}ms"><span class="av">${esc(p.charAt(0).toUpperCase())}</span><span class="nm">${esc(p)}${mine(p) ? ' <span class="you">(you)</span>' : ''}</span>` +
     (/^[a-z0-9_-]+$/.test(p.toLowerCase()) && !mine(p) ? `<button type="button" class="x key" data-pw="${esc(p)}" aria-label="Reset password for ${esc(p)}" title="Reset password">&#128273;</button>` : '') +
@@ -1042,9 +1065,9 @@ function teamBtn(g, side) {
     if (justPicked === g.id + '|' + t.abbr) { cls += ' pop'; justPicked = null; }
     if (g.state === 'post' && w !== 'TIE') { const ok = t.abbr === w; cls += (ok ? ' ok' : ' bad') + (landing.has(g.id) ? ' land' : ''); tag = ok ? '\u2713' : '\u2717'; }
   }
-  return `<button type="button" class="${cls}" data-g="${esc(g.id)}" data-t="${esc(t.abbr)}" aria-pressed="${sel}" aria-label="${esc(t.name + (t.rec ? ', ' + t.rec : '') + (sel ? ', your pick' : ''))}" style="--c:${esc(t.color)};--fg:${contrast(t.color)}">` +
+  return `<button type="button" class="${cls}" data-g="${esc(g.id)}" data-t="${esc(t.abbr)}" aria-pressed="${sel}" aria-label="${esc(nameOf(t).name + (t.rec ? ', ' + t.rec : '') + (sel ? ', your pick' : ''))}" style="--c:${esc(t.color)};--fg:${contrast(t.color)}">` +
     (t.logo ? `<img src="${esc(t.logo)}" alt="" loading="lazy">` : '') +
-    `<span class="ab">${esc(t.abbr)}</span><span class="nm">${esc(t.name)}</span>` +
+    `<span class="ab">${esc(t.abbr)}</span>${nameHtml(t)}` +
     (t.rec ? `<span class="rec">${esc(t.rec)}</span>` : '') + miniStats(g, t) +
     `<span class="tag">${tag}</span></button>`;
 }
@@ -1102,9 +1125,9 @@ function kickoff(g) {
 }
 function wzTeam(g, side) {
   const t = g[side], sub = [side === 'home' ? 'Home' : 'Away', side === 'home' ? t.home : t.road].filter(Boolean).join(' ');
-  return `<button type="button" class="wzteam" data-g="${esc(g.id)}" data-t="${esc(t.abbr)}" aria-label="Pick ${esc(t.name)}${t.rec ? ' (' + esc(t.rec) + ')' : ''}" style="--c:${esc(t.color)};--fg:${contrast(t.color)}">` +
+  return `<button type="button" class="wzteam" data-g="${esc(g.id)}" data-t="${esc(t.abbr)}" aria-label="Pick ${esc(nameOf(t).name)}${t.rec ? ' (' + esc(t.rec) + ')' : ''}" style="--c:${esc(t.color)};--fg:${contrast(t.color)}">` +
     (t.logo ? `<img src="${esc(t.logo)}" alt="">` : '') +
-    `<span class="ab">${esc(t.abbr)}</span><span class="nm">${esc(t.name)}</span>` +
+    `<span class="ab">${esc(t.abbr)}</span>${nameHtml(t)}` +
     `<span class="rec">${esc(t.rec || '–')}</span><span class="sub">${esc(sub)}</span><span class="go">PICK</span></button>`;
 }
 function num(v) { const n = parseFloat(String(v).replace(/,/g, '')); return isNaN(n) ? null : n; }
@@ -1212,8 +1235,8 @@ function rvTeam(g, side, ab) {
   const cls = 'wzteam rvteam' + (sel ? ' sel' : ab ? ' other' : '') + (res ? ' ' + res : '') + (can && !sel ? ' alt' : '') + (justPicked === g.id + '|' + t.abbr ? ' pop' : '');
   const tagName = can ? 'button' : 'div';
   return `<${tagName}${can ? ' type="button"' : ''} class="${cls}" data-g="${esc(g.id)}" data-t="${esc(t.abbr)}"` +
-    (can ? ` aria-label="${sel ? esc(t.name) + ', your pick' : 'Switch your pick to ' + esc(t.name)}"` : '') + ` style="--c:${esc(t.color)};--fg:${contrast(t.color)}">` +
-    (t.logo ? `<img src="${esc(t.logo)}" alt="">` : '') + `<span class="ab">${esc(t.abbr)}</span><span class="nm">${esc(t.name)}</span>` +
+    (can ? ` aria-label="${sel ? esc(nameOf(t).name) + ', your pick' : 'Switch your pick to ' + esc(nameOf(t).name)}"` : '') + ` style="--c:${esc(t.color)};--fg:${contrast(t.color)}">` +
+    (t.logo ? `<img src="${esc(t.logo)}" alt="">` : '') + `<span class="ab">${esc(t.abbr)}</span>${nameHtml(t)}` +
     (g.state === 'pre' ? `<span class="rec">${esc(t.rec || '\u2013')}</span>` : `<span class="rvsc">${t.score}</span>`) +
     (tag ? `<span class="go">${tag}</span>` : '') + `</${tagName}>`;
 }
@@ -1498,7 +1521,7 @@ function renderNote() {
     : period.pre ? '<b>Preseason.</b> These picks count only toward the preseason rankings on Standings, not the season.' : '';
   $('#pnote').innerHTML = t; $('#pnote').classList.toggle('hide', !t);
 }
-function render() { renderNote(); renderPicks(); renderScore(); renderStandings(); updatePicksLeft(); edges(); }
+function render() { renderNote(); renderPicks(); renderScore(); renderStandings(); updatePicksLeft(); updateNamesChip(); edges(); }
 /** A soft fade on the right edge of a table that scrolls sideways, while there's more of it to the right. */
 function edges(root = document) {
   root.querySelectorAll('.tw').forEach(t => t.classList.toggle('more-r', t.scrollWidth - t.clientWidth - t.scrollLeft > 4));
@@ -1973,6 +1996,9 @@ function setMode(m) {
   } else {
     $('#cfp').classList.add('hide');
     showTab(lastTab || 'picks');
+  }
+  updateNamesChip();
+  if (m === 'nfl') {
     showNet(); renderWeekBanner();
   }
   window.scrollTo(0, 0);
@@ -3071,6 +3097,7 @@ async function openHelp(section) {
     `<p><b>Points.</b> Every correct pick is one point. A tied game counts for nobody.</p>` +
     `<p id="h-rank"><b>Standings.</b> ${esc(rankHelp(ranking()))} Your league's administrator chooses how the standings rank.</p>` +
     `<p><b>Week winner.</b> Whoever has the most correct picks once every game of the week is final. A tie goes to +/\u2212 for the week: each pick adds the points its team won by or subtracts the points it lost by, and a game you didn't pick counts as a loss by its margin, so skipping never helps. Still tied: they share the week. (The tiebreaker started with Week 12 of 2026; ties before then were shared.) The trophy case counts weeks won, perfect weeks and the longest run of correct picks.</p>` +
+    (namesCfg().on && Object.keys(teamNames).length ? `<p><b>Team names.</b> Your league has custom team names. ${namesCfg().force && teamNames[namesCfg().force] ? "Your league's administrator has chosen the names everyone sees." : 'Choose which names you see on this phone from the chip at the top of the NFL page.'} The real name shows in small print underneath, and your picks stay the same whichever names you see.</p>` : '') +
     `<p><b>Seeing other picks.</b> ${hidden ? "In this league, everyone's picks stay hidden until each game kicks off." : "Everyone's picks show on the Scorecard as soon as they're made."} Tap a name on the Scorecard or Standings to compare their picks with yours.</p>` +
     `<p><b>Preseason.</b> Preseason picks count only toward their own rankings, not the season.</p></section>` +
     `<section id="h-cfp"><h4>College Football Playoff bracket</h4>` +
@@ -3120,6 +3147,7 @@ function closeSheet() {
   const sh = $('#sheet');
   if (sh.classList.contains('hide') || sh.classList.contains('closing')) return;
   sheetGame = null;
+  if (tnEdit) { tnSave(); tnEdit = null; }                // the team names editor: save what was being typed
   const done = () => { sh.classList.remove('closing'); sh.querySelector('.sheetbox').style.transform = ''; sh.classList.add('hide'); };
   if (reduced()) done(); else { sh.classList.add('closing'); setTimeout(done, 220); }
   document.body.classList.remove('noscroll');
@@ -3143,6 +3171,183 @@ $('#sheet').addEventListener('touchend', () => {
   const box = $('#sheet .sheetbox'), dy = sdrag.dy; sdrag.y0 = null; box.style.transition = '';
   if (dy > 110) closeSheet(); else box.style.transform = '';
 });
+
+// ---- team names: the chip at the top (NFL page) and choosing which names you see on this phone
+function updateNamesChip() {
+  const b = $('#namesbtn');
+  if (!b) return;
+  const c = namesCfg(), show = screen === 'app' && mode === 'nfl' && !!league && !!c.on && Object.keys(teamNames).length > 0;
+  b.classList.toggle('hide', !show);
+  if (!show) return;
+  const id = namesNow(), forced = !!(c.force && teamNames[c.force]), label = id ? teamNames[id].name : 'Regular';
+  b.innerHTML = `<span>${esc(label)}</span><i aria-hidden="true">${forced ? '\u{1F512}' : '\u25BE'}</i>`;
+  b.classList.toggle('locked', forced);
+  b.setAttribute('aria-label', `Team names: ${label}` + (forced ? ', chosen by your league for everyone' : '. Change'));
+}
+function openNamesPicker() {
+  const c = namesCfg();
+  if (c.force && teamNames[c.force]) { toast("Your league's administrator has set the team names for everyone."); return; }
+  const mineNow = myNames(), cur = mineNow === 'regular' ? 'regular' : mineNow && teamNames[mineNow] ? mineNow : '';
+  const ids = Object.keys(teamNames).sort((a, b) => cmp(teamNames[a].name, teamNames[b].name));
+  const def = c.def && teamNames[c.def] ? teamNames[c.def].name : 'Regular names';
+  const opt = (val, label, sub) => `<button type="button" class="nopt${cur === val ? ' on' : ''}" data-names="${esc(val)}" aria-pressed="${cur === val}">` +
+    `<span><b>${esc(label)}</b><small>${esc(sub)}</small></span>${cur === val ? '<i aria-hidden="true">\u2713</i>' : ''}</button>`;
+  openSheet('Team names', `<p class="muted" style="margin:0 2px 10px">Choose the team names you see on this phone. Your picks stay the same whichever you choose.</p><div class="nopts">` +
+    opt('', `League default: ${def}`, 'Changes if your league changes its default') + opt('regular', 'Regular names', 'The real team names') +
+    ids.map(id => opt(id, teamNames[id].name, `${renamed(id)} of 32 teams renamed`)).join('') + '</div>');
+}
+function chooseNames(val) {
+  setLS(myNamesKey(), val || null);
+  closeSheet(); render();
+  const id = namesNow();
+  toast('Team names: ' + (id ? teamNames[id].name : 'Regular names'));
+}
+$('#namesbtn').onclick = openNamesPicker;
+
+// ---- Admin > Team names: the profiles, the league default, making everyone use one, and the switch
+const NFL_TEAMS = NFL_DIVISIONS.flatMap(([div, abbrs]) => abbrs.map(abbr => ({abbr, div})));
+let nflTeams = LS('nflTeams') || {};                  // abbr -> {name, logo, color}, from ESPN's list of teams
+async function loadNflTeams() {
+  if (Object.keys(nflTeams).length >= 32 && Date.now() - (LS('nflTeamsAt') || 0) < 30 * 86400e3) return;
+  try {
+    const j = await (await fetch(ESPN_NFL + '/teams')).json();
+    for (const {team: t} of ((((j.sports || [])[0] || {}).leagues || [])[0] || {}).teams || [])
+      nflTeams[t.abbreviation] = {name: t.displayName, logo: teamLogo(((t.logos || [])[0] || {}).href || ''), color: teamColor(t.color, t.alternateColor)};
+    setLS('nflTeams', nflTeams); setLS('nflTeamsAt', Date.now());
+  } catch (e) { /* offline: the abbreviations and ESPN's logo addresses still work */ }
+}
+const nflLogo = abbr => (nflTeams[abbr] || {}).logo || teamLogo(`https://a.espncdn.com/i/teamlogos/nfl/500/${abbr.toLowerCase()}.png`);
+function renderNamesAdmin() {
+  if (!isAdmin() || !$('#tnbox')) return;
+  const c = namesCfg(), ids = Object.keys(teamNames).sort((a, b) => cmp(teamNames[a].name, teamNames[b].name));
+  $('#tnlg').textContent = league;
+  if (!$('#tn-on').disabled) $('#tn-on').checked = !!c.on;
+  $('#tnlist').innerHTML = ids.map(id => `<li><span class="nm">${esc(teamNames[id].name)}<small>${renamed(id)} of 32 teams renamed</small></span>` +
+    `<button type="button" class="btn alt" data-tnedit="${esc(id)}">Edit names</button>` +
+    `<button type="button" class="x key" data-tnren="${esc(id)}" aria-label="Rename ${esc(teamNames[id].name)}" title="Rename">&#9998;</button>` +
+    `<button type="button" class="x key" data-tndup="${esc(id)}" aria-label="Duplicate ${esc(teamNames[id].name)}" title="Duplicate">&#10697;</button>` +
+    `<button type="button" class="x" data-tndel="${esc(id)}" aria-label="Delete ${esc(teamNames[id].name)}" title="Delete">&times;</button></li>`).join('')
+    || '<li class="muted">No naming profiles yet. Make one below.</li>';
+  const opts = (first, sel) => `<option value="">${first}</option>` + ids.map(id => `<option value="${esc(id)}"${id === sel ? ' selected' : ''}>${esc(teamNames[id].name)}</option>`).join('');
+  $('#tndef').innerHTML = opts('Regular names', c.def && teamNames[c.def] ? c.def : '');
+  $('#tnforce').innerHTML = opts('Nobody: players choose their own', c.force && teamNames[c.force] ? c.force : '');
+}
+const tnErr = e => new Error(e.status >= 400 && e.status < 500 ? 'The database refused the change. Install the latest database rules (above), then try again.' : friendly(e));
+async function tnCall(method, path, body) {
+  try { return await dbCall(method, dbBase() + path, body); } catch (e) { throw tnErr(e); }
+}
+async function saveNamesCfg(change, what) {
+  const m = $('#tnmsg'), lg = league, next = {on: false, def: '', force: '', ...namesCfg(), ...change};
+  m.classList.remove('ok'); m.textContent = 'Saving\u2026';
+  try {
+    await tnCall('PUT', '/settings/names', next);
+    if (lg === league) { lgSettings = {...lgSettings, names: next}; setlsl(lg, 'settings', lgSettings); }
+    m.classList.add('ok'); m.textContent = 'Saved.';
+    adminLog(`${what} in ${lg}`);
+    render(); renderNamesAdmin();
+  } catch (e) { m.textContent = e.message; renderNamesAdmin(); }
+}
+async function newNamesProfile(from) {
+  const m = $('#tnmsg'), name = from ? `${teamNames[from].name} (copy)` : $('#tnnew').value.trim();
+  if (!name) { m.classList.remove('ok'); m.textContent = 'Type a name for the profile first.'; $('#tnnew').focus(); return; }
+  const id = 'p' + Date.now().toString(36), rec = {name, at: Date.now(), ...(from ? {teams: {...(teamNames[from].teams || {})}} : {})};
+  try {
+    await tnCall('PUT', '/names/' + id, rec);
+    teamNames = {...teamNames, [id]: rec}; setlsl(league, 'names', teamNames);
+    $('#tnnew').value = ''; m.classList.add('ok'); m.textContent = from ? `Made "${name}".` : '';
+    adminLog(`${from ? 'Duplicated' : 'Made'} the naming profile "${name}" in ${league}`);
+    renderNamesAdmin(); render();
+    if (!from) openTeamEditor(id);
+  } catch (e) { m.classList.remove('ok'); m.textContent = e.message; }
+}
+async function renameNamesProfile(id) {
+  const to = (prompt('New name for this naming profile:', teamNames[id].name) || '').trim();
+  if (!to || to === teamNames[id].name) return;
+  try {
+    await tnCall('PUT', `/names/${id}/name`, to);
+    teamNames[id] = {...teamNames[id], name: to}; setlsl(league, 'names', teamNames);
+    adminLog(`Renamed a naming profile to "${to}" in ${league}`); renderNamesAdmin(); render();
+  } catch (e) { $('#tnmsg').classList.remove('ok'); $('#tnmsg').textContent = e.message; }
+}
+async function deleteNamesProfile(id) {
+  const name = teamNames[id].name, c = namesCfg();
+  if (!confirm(`Delete the naming profile "${name}"? Players using it go back to the league default.`)) return;
+  try {
+    await tnCall('DELETE', '/names/' + id);
+    const rest = {...teamNames}; delete rest[id]; teamNames = rest; setlsl(league, 'names', teamNames);
+    adminLog(`Deleted the naming profile "${name}" in ${league}`);
+    if (c.def === id || c.force === id) await saveNamesCfg({...(c.def === id ? {def: ''} : {}), ...(c.force === id ? {force: ''} : {})}, 'Cleared a deleted naming profile from the team names settings');
+    renderNamesAdmin(); render();
+  } catch (e) { $('#tnmsg').classList.remove('ok'); $('#tnmsg').textContent = e.message; }
+}
+// The one-team-at-a-time editor: every NFL team by division, shown by its logo only (no name or abbreviation), a box
+// for its custom name (saved as you type; blank keeps the real name), and Back and Next.
+let tnEdit = null, tnTimer = 0;
+function openTeamEditor(id, i = 0) {
+  tnEdit = {id, i, pending: null};
+  loadNflTeams().then(() => { if (tnEdit && tnEdit.id === id && !$('#sheet').classList.contains('hide')) tnShow(false); });
+  openSheet(teamNames[id].name, tnHtml());
+  setTimeout(() => { const f = $('#tnin'); if (f) f.focus(); }, 60);
+}
+function tnHtml() {
+  const {id, i} = tnEdit, tm = NFL_TEAMS[i], info = nflTeams[tm.abbr] || {}, real = info.name || tm.abbr;
+  const val = String((((teamNames[id] || {}).teams) || {})[tm.abbr] || '');
+  return `<div class="tned" style="--c:${esc(info.color || '#334155')}">` +
+    `<div class="tnpos"><b>${esc(tm.div)}</b><span>${i + 1} of 32</span></div><div class="wzbar"><span style="width:${(i + 1) / 32 * 100}%"></span></div>` +
+    `<div class="tnteam" data-abbr="${esc(tm.abbr)}"><img src="${esc(nflLogo(tm.abbr))}" alt="${esc(real)}"></div>` +    // just the logo
+    `<label for="tnin" class="tnlabel">Custom name</label>` +
+    `<input id="tnin" type="text" value="${esc(val)}" placeholder="Blank keeps the real name" autocomplete="off" autocapitalize="words" enterkeyhint="${i === 31 ? 'done' : 'next'}">` +
+    `<p class="tnsave" id="tnsave" role="status"></p>` +
+    `<div class="row tnnav"><button type="button" class="btn alt" data-tnstep="-1"${i === 0 ? ' disabled' : ''}>&#8249; Back</button>` +
+    `<button type="button" class="btn" data-tnstep="1">${i === 31 ? 'Done' : 'Next &#8250;'}</button></div></div>`;
+}
+function tnShow(focus = true) {
+  $('#sheetbody').innerHTML = tnHtml();
+  if (focus) { const f = $('#tnin'); if (f) f.focus(); }
+}
+/** Saves the team being typed (now, or after a short pause while typing). Blank removes the custom name. */
+async function tnSave() {
+  clearTimeout(tnTimer);
+  const p = tnEdit && tnEdit.pending;
+  if (!p) return;
+  tnEdit.pending = null;
+  const {id, abbr, value} = p, v = value.trim(), msg = $('#tnsave');
+  const teams = {...((teamNames[id] || {}).teams || {})};
+  if (v) teams[abbr] = v; else delete teams[abbr];
+  teamNames = {...teamNames, [id]: {...teamNames[id], teams}}; setlsl(league, 'names', teamNames);
+  try {
+    await tnCall(v ? 'PUT' : 'DELETE', `/names/${id}/teams/${abbr}`, v ? v : undefined);
+    if (msg && tnEdit && NFL_TEAMS[tnEdit.i].abbr === abbr) msg.textContent = v ? 'Saved.' : 'Saved: the real name is used.';
+    render(); renderNamesAdmin();
+  } catch (e) { if (msg) { msg.textContent = e.message; msg.classList.add('bad'); } }
+}
+function tnStep(step) {
+  if (!tnEdit) return;
+  tnSave();
+  const j = tnEdit.i + step;
+  if (j >= 32) { tnEdit = null; closeSheet(); toast('Team names saved'); return; }
+  if (j < 0) return;
+  tnEdit.i = j; tnShow();
+}
+$('#sheet').addEventListener('input', e => {
+  if (e.target.id !== 'tnin' || !tnEdit) return;
+  tnEdit.pending = {id: tnEdit.id, abbr: NFL_TEAMS[tnEdit.i].abbr, value: e.target.value};
+  $('#tnsave').textContent = ''; clearTimeout(tnTimer); tnTimer = setTimeout(tnSave, 600);
+});
+$('#sheet').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'tnin') { e.preventDefault(); tnStep(1); } });
+$('#tnbox').addEventListener('click', e => {
+  const t = e.target.closest('[data-tnedit],[data-tnren],[data-tndup],[data-tndel],#tnadd');
+  if (!t) return;
+  if (t.id === 'tnadd') newNamesProfile();
+  else if (t.dataset.tnedit) openTeamEditor(t.dataset.tnedit);
+  else if (t.dataset.tnren) renameNamesProfile(t.dataset.tnren);
+  else if (t.dataset.tndup) newNamesProfile(t.dataset.tndup);
+  else if (t.dataset.tndel) deleteNamesProfile(t.dataset.tndel);
+});
+$('#tnnew').addEventListener('keydown', e => { if (e.key === 'Enter') newNamesProfile(); });
+$('#tn-on').addEventListener('change', e => saveNamesCfg({on: e.target.checked}, `${e.target.checked ? 'Turned on' : 'Turned off'} custom team names`));
+$('#tndef').addEventListener('change', e => saveNamesCfg({def: e.target.value}, `Set the league's default team names to "${e.target.value ? teamNames[e.target.value].name : 'Regular names'}"`));
+$('#tnforce').addEventListener('change', e => saveNamesCfg({force: e.target.value}, e.target.value ? `Made everyone use the team names "${teamNames[e.target.value].name}"` : 'Let players choose their own team names'));
 
 // ---- jump to any week: tap the week's name for the whole season, or swipe sideways on Picks or the Scorecard
 function openWeekList() {
@@ -3313,6 +3518,10 @@ $('#sheet').addEventListener('click', e => {
     if (picks[pk(profile, tm.dataset.g)] === tm.dataset.t && had !== tm.dataset.t) { toast((had ? 'Changed to ' : 'Picked ') + tm.dataset.t, teamIn(tm.dataset.g, tm.dataset.t)); closeSheet(); }
     return;
   }
+  const nb = e.target.closest('[data-names]');
+  if (nb) { chooseNames(nb.dataset.names); return; }
+  const ts = e.target.closest('[data-tnstep]');
+  if (ts) { tnStep(+ts.dataset.tnstep); return; }
   const hl = e.target.closest('[data-help]');
   if (hl) { openHelp(hl.dataset.help); return; }
   const j = e.target.closest('[data-jump]');

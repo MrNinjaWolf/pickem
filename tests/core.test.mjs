@@ -2,7 +2,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {periodsFrom, periodOrder, weekOrder, weekLabel, parseGame, winner, computeStandings, ranks, fmtPct, fmtDiff, fmtScore, rankBy, readRanking,
-  revealPicks, teamLogo, teamColor, weekWinners, weekDiff, weekTiebreak} from '../phone-app/pickem-core.js';
+  revealPicks, teamLogo, teamColor, weekWinners, weekDiff, weekTiebreak, namesProfile, NFL_DIVISIONS} from '../phone-app/pickem-core.js';
 import {nflEvent} from './helpers.mjs';
 
 test('the weeks come from ESPN\'s calendar, without the Pro Bowl', () => {
@@ -216,6 +216,20 @@ test('weeks won and the trophy case use the tiebreaker', () => {
   assert.deepEqual(st.map(s => [s.p, s.won]).sort(), [['A', 0], ['B', 0], ['C', 1]]);
   const old = computeStandings(Object.keys(p), ['2026-2-11'], () => week, (n, k, id) => p[n][id], {mode: 'total'});
   assert.deepEqual(old.winners, [{key: '2026-2-11', names: ['A', 'B', 'C'], best: 2}]);
+});
+
+test('which naming profile a player sees', () => {
+  const P = {fun: {name: 'Funny'}, old: {name: 'Old school'}};
+  assert.equal(namesProfile({on: false, def: 'fun'}, P, 'old'), '', 'off: the real names');
+  assert.equal(namesProfile({on: true, def: 'fun'}, P, null), 'fun', 'nothing chosen: the league default');
+  assert.equal(namesProfile({on: true, def: 'fun'}, P, 'old'), 'old', 'your own choice');
+  assert.equal(namesProfile({on: true, def: 'fun'}, P, 'regular'), '', 'you chose the real names');
+  assert.equal(namesProfile({on: true, def: 'fun', force: 'old'}, P, 'regular'), 'old', 'forced on everyone');
+  assert.equal(namesProfile({on: true, def: 'fun', force: 'gone'}, P, 'regular'), '', 'a deleted forced profile is passed over');
+  assert.equal(namesProfile({on: true, def: 'fun'}, P, 'gone'), 'fun', 'a deleted choice goes back to the default');
+  assert.equal(namesProfile({on: true, def: 'gone'}, P, null), '', 'a deleted default: the real names');
+  assert.equal(NFL_DIVISIONS.flatMap(d => d[1]).length, 32);
+  assert.equal(new Set(NFL_DIVISIONS.flatMap(d => d[1])).size, 32);
 });
 
 test('hidden picks: your own always show, others only after kickoff', () => {

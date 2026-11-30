@@ -105,6 +105,9 @@ sees (useful if a future model needs the numbers adjusted in `duoScreen()` in `p
   - Loading shows shimmering placeholders; sheets can be dragged down to close; the football turns as you pull
     to refresh; tables that scroll sideways fade at the edge; a short opening screen shows while the app starts.
   - Phones set to **Reduce Motion** get fades instead of movement, and no confetti.
+- **Team names:** when the league uses custom team names, a chip beside NFL/CFP (on the NFL page) shows which names
+  you see; tap it to choose the league default, Regular names, or any of the league's profiles. The choice is kept
+  on that phone. If the administrator makes everyone use one profile, the chip shows it with a lock.
 - **Logos and colors:** team logos are ESPN's versions made for dark backgrounds, resized by ESPN's image
   service (much smaller downloads); if a team has none, the regular logo is used. The Scorecard shows each pick's
   logo on a white circle, so it uses the regular logo there. Near-black team colors (Pittsburgh,
@@ -250,6 +253,21 @@ The bracket logic is in `phone-app/cfp-core.js`, shared by the app and the email
   before it turns on.
 - **Standings:** how this league ranks players for the season, and the week each player joined (see
   Things to know).
+- **Team names** (each league, NFL only): naming profiles that give the teams custom names, such as "Detroit
+  Tigers" for the Lions.
+  - **New profile** asks for a name, then goes through all 32 teams one at a time in division order, showing each
+    team's logo only. Type a custom name for it (saved as you type; Enter moves on) or leave it blank to keep the
+    real name. Profiles can be edited, renamed, duplicated and deleted, with no limit.
+  - **Use custom team names in this league** turns the feature on or off. Off hides the chip and shows the real
+    names; the profiles are kept.
+  - **League default** is what players see until they choose their own (Regular names to start with). Changing it
+    only affects players who haven't chosen their own.
+  - **Make everyone use** forces one profile on everyone: the chip shows it with a lock. Set it back to "Nobody" and
+    each player's own choice returns.
+  - Custom names replace the full team name on the Picks cards (All games, One at a time, the game-by-game cards and
+    Matchup & stats), with the real name in small print underneath. Abbreviations, logos, colors, emails and
+    notifications don't change, and picks are always saved under the real team.
+  - Stored in `/leagues/<db>/names` and `settings/names`; needs the latest database rules.
 - **Celebrations** (each league): which moments get confetti: a player finishing the week's picks, winning the
   week, a perfect week, and picking a CFP national champion. All are on until switched off; each switch saves
   right away. Needs the latest database rules.
