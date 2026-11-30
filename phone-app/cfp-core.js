@@ -36,6 +36,26 @@ export function points(scheme, round, winSeed, loserSeed) {
 /** The college football season a date belongs to (the playoff runs into January). */
 export const cfpSeason = (t = Date.now()) => { const d = new Date(t); return d.getMonth() < 7 ? d.getFullYear() - 1 : d.getFullYear(); };
 
+/**
+ * The Top 25 to show. Before the committee's first CFP ranking of a season, the AP poll; from then on, the latest
+ * CFP ranking for the rest of that season, never the AP poll again. ESPN's list of current rankings leaves the CFP
+ * ranking out between Sunday's polls and the committee's Tuesday release (and in bowl season), so saved is the latest
+ * CFP ranking seen before (kept on the phone). polls: ESPN's current rankings; season: cfpSeason().
+ */
+const pollSeason = p => +((p.season && p.season.year) || p.season || cfpSeason(Date.parse(p.date) || Date.now()));
+export function topPoll(polls, saved, season) {
+  const isCfp = p => !!p && p.type === 'cfp' && pollSeason(p) === +season;
+  const live = (polls || []).find(isCfp), kept = isCfp(saved) ? saved : null;
+  const cfp = live && kept ? (Date.parse(live.date) >= Date.parse(kept.date) ? live : kept) : live || kept;
+  return cfp || (polls || []).find(p => p.type === 'ap') || null;
+}
+/** A ranking with just what the app uses (to keep on the phone). */
+export const slimPoll = p => p && {type: p.type, date: p.date, headline: p.headline, shortHeadline: p.shortHeadline,
+  season: {year: pollSeason(p)}, ranks: (p.ranks || []).map(r => ({current: r.current, previous: r.previous, recordSummary: r.recordSummary,
+    team: (({id, abbreviation, location, nickname, name, shortDisplayName, displayName, color, alternateColor, logo, logos}) =>
+      ({id, abbreviation, location, nickname, name, shortDisplayName, displayName, color, alternateColor, logo,
+        logos: (logos || []).slice(0, 3).map(l => ({href: l.href, rel: l.rel}))}))(r.team || {})}))};
+
 /** Playoff games from an ESPN postseason scoreboard: {id, round, date, state, detail, teams: [...]}. */
 export function playoffGames(events) {
   const out = [];

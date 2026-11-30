@@ -2017,6 +2017,7 @@ async function loadCfp(force) {
     if (rk) cfp.polls = rk.rankings || [];
     if (post) cfp.br = C.bracketFrom(post.events);
     if (!rk && !post) throw new Error('offline');
+    if (rk) await keepCfpPoll(C, get);
     await loadBrackets();
     loadCfbLive();
     if (!cfp.chosen && cfp.br && cfp.br.set) cfp.tab = 'br';      // once the bracket is out, open on it
@@ -2130,11 +2131,25 @@ function renderCfpLive() {
   box.innerHTML = html + '</div>';
 }
 
-// ---- Top 25
-function pollToShow() {
-  const ps = cfp.polls || [], c = ps.find(p => p.type === 'cfp'), ap = ps.find(p => p.type === 'ap');
-  if (c && Date.now() - Date.parse(c.date) < 60 * 86400e3) return c;       // the committee ranking, in season
-  return ap || c || null;                                                 // otherwise the AP poll
+// ---- Top 25: the AP poll until the committee's first CFP ranking of the season, then CFP rankings only, for the rest
+// of that season (cfp-core.js topPoll). The latest CFP ranking is kept on the phone for the days ESPN's current list
+// leaves it out (Sunday to Tuesday each week, and bowl season).
+const savedCfpPoll = () => LS('cfpPoll.' + cfp.season);
+const pollToShow = () => K ? K.topPoll(cfp.polls, savedCfpPoll(), cfp.season) : null;
+async function keepCfpPoll(C, get) {
+  const live = (cfp.polls || []).find(p => p.type === 'cfp'), saved = savedCfpPoll();
+  const newer = p => p && (!saved || Date.parse(p.date) > Date.parse(saved.date));
+  if (live && C.topPoll([live], null, cfp.season) === live) { if (newer(live)) setLS('cfpPoll.' + cfp.season, C.slimPoll(live)); return; }
+  // not in ESPN's current list: look back a few weeks for the latest one this phone hasn't seen (once a session)
+  const ap = (cfp.polls || []).find(p => p.type === 'ap'), w = pollWeek(ap), month = new Date().getMonth();
+  if (cfp.cfpLooked === cfp.season || !(month >= 9 || month === 0) || (w && w < 10)) return;
+  cfp.cfpLooked = cfp.season;
+  const top = w || 17, have = pollWeek(saved);
+  for (let wk = top; wk >= Math.max(have + 1, top - 4, 1); wk--) {
+    const j = await get(`${C.ESPN_CFB}/rankings?seasons=${cfp.season}&weeks=${wk}&types=2`).catch(() => null);
+    const c = j && (j.rankings || []).find(p => p.type === 'cfp');
+    if (c && C.topPoll([c], null, cfp.season) === c) { if (newer(c)) setLS('cfpPoll.' + cfp.season, C.slimPoll(c)); return; }
+  }
 }
 function cfpTopHtml() {
   const p = pollToShow();
