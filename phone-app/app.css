@@ -816,6 +816,9 @@ div.rvteam:active{transform:none;box-shadow:inherit}
 .wz.enter.back .wzteams{animation:slideInL .45s var(--ease)}
 .wzteams{transition:transform .25s var(--ease),opacity .25s}
 @keyframes slideInL{from{opacity:0;transform:translateX(-36px)}to{opacity:1;transform:none}}
+/* the Scorecard's leader: the tiebreaker on a second line */
+#leader small{display:block;font-size:12px;font-weight:600;opacity:.85;margin-top:2px}
+#leader:has(small){border-radius:16px}
 /* Reduce Motion: nothing slides, springs or keeps pulsing; things fade in instead */
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{animation-iteration-count:1!important;scroll-behavior:auto!important}

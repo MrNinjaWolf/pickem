@@ -122,6 +122,41 @@ export const fmtScore = (s, mode) => mode === 'pct' ? (s.of ? s.score.toFixed(3)
 /** A few words on how a ranking works, for the results emails ("Season standings by ..."). */
 export const rankBy = r => ({pct: 'Pct since joining', fill: 'correct picks, with weeks before joining filled in',
   drop: `correct picks, leaving out each player's ${r.drop} worst week${r.drop === 1 ? '' : 's'}`}[r.mode] || 'correct picks');
+// ---------------------------------------------------------------- the week's winner
+// The most correct picks wins the week. From Week 12 of 2026 on, a tie on correct picks goes to the best +/- for
+// the week: each pick adds the margin its team won by or subtracts the margin it lost by, and a game you didn't
+// pick counts as a loss by its margin (so skipping a game never helps). Still tied: they share the week. Weeks
+// before then keep the shared wins they had.
+export const WEEK_TB_FROM = '2026-2-12';
+export const weekTiebreak = key => { const y = +key.split('-')[0], f = WEEK_TB_FROM.split('-'); return y > +f[0] || (y === +f[0] && weekOrder(key) >= weekOrder(WEEK_TB_FROM)); };
+/** A player's +/- for the week's tiebreaker, over the week's finished games. pick(gameId): their team, or nothing. */
+export function weekDiff(list, pick) {
+  let d = 0;
+  for (const g of list) {
+    if (g.state !== 'post') continue;
+    const m = Math.abs(g.away.score - g.home.score), p = pick(g.id);
+    if (!m) continue;                                  // a tied game counts for nobody
+    const t = p === g.away.abbr ? g.away : p === g.home.abbr ? g.home : null;
+    d += t ? t.score - (t === g.away ? g.home : g.away).score : -m;
+  }
+  return d;
+}
+/**
+ * Who has won the week (or is leading it, while games are still being played). list: the week's games; names: the
+ * players; pick(name, gameId): a pick or nothing. Returns best (most correct picks), names (the winners), tied (everyone
+ * with best), and diff ({name: +/-} for the tied players, when the tiebreaker was used). No winner while best is 0.
+ */
+export function weekWinners(key, list, names, pick) {
+  const right = p => list.filter(g => { const w = winner(g); return w && w !== 'TIE' && pick(p, g.id) === w; }).length;
+  const counts = names.map(right), best = Math.max(0, ...counts);
+  if (!best) return {best: 0, names: [], tied: [], diff: {}};
+  const tied = names.filter((p, i) => counts[i] === best), diff = {};
+  if (tied.length < 2 || !weekTiebreak(key)) return {best, names: tied, tied, diff};
+  for (const p of tied) diff[p] = weekDiff(list, id => pick(p, id));
+  const hi = Math.max(...tied.map(p => diff[p]));
+  return {best, names: tied.filter(p => diff[p] === hi), tied, diff};
+}
+
 /** Rank numbers for rows already in rank order (tied rows share a rank; a row not ranked yet gets null). */
 export const ranks = rows => { let r = 0; return rows.map((s, i) => !s.ranked ? null : (i === 0 || !sameRank(s, rows[i - 1]) ? (r = i + 1) : r)); };
 
@@ -134,7 +169,8 @@ export const ranks = rows => { let r = 0; return rows.map((s, i) => !s.ranked ? 
  * or null), cnt / of / weeks (correct picks, decided games and weeks with results since joining), score (what the
  * ranking counts), ranked (false while a pct player has too few weeks, or has never picked), and per week: wk (the
  * number the ranking used) and tag ('fill': filled in, 'drop': left out, 'out': before joining, not counted).
- * Also returns each final week's winners, how many weeks are final, and need (the weeks a pct player needs).
+ * Also returns each final week's winners ({key, names, best, and diff when the +/- tiebreaker decided it}), how many
+ * weeks are final, and need (the weeks a pct player needs).
  */
 export function computeStandings(names, weeks, gamesOf, pickOf, ranking) {
   const R = {...RANK_DEFAULT, start: {}, ...(ranking || {})};
@@ -163,10 +199,10 @@ export function computeStandings(names, weeks, gamesOf, pickOf, ranking) {
     });
     if (final[i]) {
       finals++;
-      const best = Math.max(0, ...counts), decided = n[i];
-      if (best > 0) {
-        st.forEach((s, j) => { if (counts[j] === best) s.won++; if (counts[j] === decided && decided) s.perfect++; });
-        winners.push({key, names: st.filter((s, j) => counts[j] === best).map(s => s.p), best});
+      const decided = n[i], w = weekWinners(key, list, st.map(s => s.p), (p, id) => pickOf(p, key, id));
+      if (w.best > 0) {
+        st.forEach((s, j) => { if (w.names.includes(s.p)) s.won++; if (counts[j] === decided && decided) s.perfect++; });
+        winners.push({key, names: w.names, best: w.best, ...(w.names.length < w.tied.length ? {diff: w.diff[w.names[0]]} : {})});
       }
     }
   });
