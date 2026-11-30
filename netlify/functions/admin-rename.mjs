@@ -1,5 +1,6 @@
 // POST /api/admin-rename {"idToken": "...", "league": "family", "from": "Dad", "to": "Dakota"}:
-// renames a player on one database and moves all of their picks (and CFP brackets) to the new name. Done here because
+// renames a player on one database and moves all of their picks (and CFP brackets, the week they joined and whether
+// they're set aside) to the new name. Done here because
 // the database rules only let each player write their own picks.
 import {caller, signInMailer, database, logEvent, missingSettings} from './lib/pickem.mjs';
 import {adminReady, adminDb} from './lib/admin.mjs';
@@ -17,7 +18,8 @@ export default async req => {
   if (!NAME.test(f) || !NAME.test(t) || !/^[A-Za-z0-9 _-]{1,30}$/.test(lg)) return reply({error: 'That name has characters that can\'t be used.'}, 400);
   if (f === t) return reply({ok: true, moved: 0});
   const q = adminDb(), base = `/leagues/${encodeURIComponent(lg)}`;
-  const [profiles, picks, cfp] = await Promise.all([q('GET', `${base}/profiles`), q('GET', `${base}/picks`), q('GET', '/cfp').catch(() => null)]);
+  const [profiles, picks, cfp, settings] = await Promise.all([q('GET', `${base}/profiles`), q('GET', `${base}/picks`), q('GET', '/cfp').catch(() => null),
+    q('GET', `${base}/settings`).catch(() => null)]);
   if (!profiles || !profiles[f]) return reply({error: `"${f}" isn't on the player list.`}, 404);
   if (Object.keys(profiles).some(n => n !== f && n.toLowerCase() === t.toLowerCase())) return reply({error: `"${t}" is already on the player list.`}, 409);
   const L = `leagues/${lg}`, patch = {[`${L}/profiles/${t}`]: true, [`${L}/profiles/${f}`]: null};
@@ -25,6 +27,10 @@ export default async req => {
   for (const [week, byName] of Object.entries(picks || {})) {
     if (!byName || !byName[f]) continue;
     patch[`${L}/picks/${week}/${t}`] = byName[f]; patch[`${L}/picks/${week}/${f}`] = null; moved += Object.keys(byName[f]).length;
+  }
+  for (const part of ['start', 'inactive']) {                       // the week they joined, and whether they're set aside
+    const v = ((settings || {})[part] || {})[f];
+    if (v !== undefined) { patch[`${L}/settings/${part}/${t}`] = v; patch[`${L}/settings/${part}/${f}`] = null; }
   }
   for (const [season, c] of Object.entries(cfp || {})) {          // CFP brackets move too
     const b = (((c || {}).brackets || {})[lg] || {})[f];

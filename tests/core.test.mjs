@@ -2,7 +2,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {periodsFrom, periodOrder, weekOrder, weekLabel, parseGame, winner, computeStandings, ranks, fmtPct, fmtDiff, fmtScore, rankBy, readRanking,
-  revealPicks, teamLogo, teamColor, weekWinners, weekDiff, weekTiebreak, namesProfile, NFL_DIVISIONS} from '../phone-app/pickem-core.js';
+  revealPicks, teamLogo, teamColor, weekWinners, weekDiff, weekTiebreak, namesProfile, NFL_DIVISIONS, weekPlaces, weekAwards, lonePicks, weekRace, hotCold,
+  winStreaks, champions, extraOn, inactiveIn, EXTRAS} from '../phone-app/pickem-core.js';
 import {nflEvent} from './helpers.mjs';
 
 test('the weeks come from ESPN\'s calendar, without the Pro Bowl', () => {
@@ -241,4 +242,75 @@ test('hidden picks: your own always show, others only after kickoff', () => {
   assert.deepEqual(r.hidden, {'2026-2-12': {Sam: ['2']}});
   // a game with no saved kickoff time stays hidden
   assert.deepEqual(revealPicks({'2026-2-13': {Sam: {9: 'KC'}}}, {}, 'alex', t), {picks: {}, hidden: {'2026-2-13': {Sam: ['9']}}});
+});
+
+// ---- competition extras
+test('each player\'s place for the week matches the week winner, with the tiebreaker', () => {
+  const p = {A: {1: 'KC', 2: 'DAL', 4: 'MIA'}, B: {1: 'KC', 2: 'NYG', 4: 'NYJ'}, C: {2: 'DAL', 4: 'NYJ'}, D: {1: 'BUF'}, E: {}};
+  const pick = (n, id) => p[n][id];
+  const rows = weekPlaces('2026-2-12', week, Object.keys(p), pick);
+  assert.deepEqual(rows.map(r => [r.p, r.c, r.l, r.place]), [['C', 2, 0, 1], ['A', 2, 1, 2], ['B', 2, 1, 3], ['D', 0, 1, 4]]);
+  assert.deepEqual(rows.filter(r => r.place === 1).map(r => r.p), weekWinners('2026-2-12', week, Object.keys(p), pick).names);
+  const old = weekPlaces('2026-2-11', week, Object.keys(p), pick);           // before the tiebreaker: a shared 1st
+  assert.deepEqual(old.map(r => r.place), [1, 1, 1, 4]);
+});
+
+test('weekly awards: the upset few got right, and another game most got wrong', () => {
+  // NYG-DAL: only Lee picked DAL (won); MIA-NYJ: three of four picked MIA, who lost; KC-BUF: everyone picked KC
+  const p = {Lee: {1: 'KC', 2: 'DAL', 4: 'NYJ'}, Max: {1: 'KC', 2: 'NYG', 4: 'MIA'}, Ola: {1: 'KC', 2: 'NYG', 4: 'MIA'}, Pat: {1: 'KC', 2: 'NYG', 4: 'MIA'}};
+  const a = weekAwards(week, Object.keys(p), (n, id) => p[n][id]);
+  assert.deepEqual(a.upset, {id: '2', team: 'DAL', names: ['Lee'], of: 4});
+  assert.deepEqual(a.ouch, {id: '4', team: 'MIA', winner: 'NYJ', wrong: 3, of: 4});
+  // a game everyone got wrong is the Ouch; with fewer than three picking a game, no awards
+  const q = {A: {1: 'BUF'}, B: {1: 'BUF'}, C: {1: 'BUF'}};
+  assert.deepEqual(weekAwards(week, Object.keys(q), (n, id) => q[n][id]), {upset: null, ouch: {id: '1', team: 'BUF', winner: 'KC', wrong: 3, of: 3}});
+  assert.deepEqual(weekAwards(week, ['A', 'B'], (n, id) => q[n][id]), {upset: null, ouch: null});
+});
+
+test('lone-wolf picks: the only player on a team, when three or more picked the game', () => {
+  const p = {A: {1: 'KC', 2: 'DAL'}, B: {1: 'KC', 2: 'NYG'}, C: {1: 'BUF', 2: 'NYG'}, D: {2: 'NYG'}};
+  assert.deepEqual(lonePicks(week, Object.keys(p), (n, id) => p[n][id]), {1: 'C', 2: 'A'});
+  assert.deepEqual(lonePicks(week, ['A', 'B'], (n, id) => p[n][id]), {});
+});
+
+test('the week race: if games end now, who can still win, who is out, and what they need', () => {
+  const live = [nflEvent('1', 'KC', 24, 'BUF', 20), nflEvent('2', 'NYG', 10, 'DAL', 3, 'in'), nflEvent('5', 'GB', 0, 'CHI', 0, 'pre'), nflEvent('6', 'LV', 0, 'DEN', 0, 'pre')].map(parseGame);
+  // A has 1 (KC); B and C have 0. Left: NYG-DAL (NYG leading), GB-CHI, LV-DEN
+  const p = {A: {1: 'KC', 2: 'DAL', 5: 'GB', 6: 'LV'}, B: {1: 'BUF', 2: 'NYG', 5: 'CHI', 6: 'DEN'}, C: {1: 'BUF', 2: 'DAL', 5: 'GB', 6: 'LV'}};
+  const r = weekRace('2026-2-13', live, Object.keys(p), (n, id) => p[n][id]);
+  assert.deepEqual([r.now.tied, r.now.names], [['A', 'B'], ['B']], 'if NYG holds on: A and B have 1 each, and B wins on +/- (+3 to -3)');
+  assert.deepEqual([r.alive, r.out, r.clinched, r.left], [['A', 'B'], ['C'], null, 3]);
+  assert.deepEqual(r.needs, {}, 'B needs two of the three, so no single game is a must-win');
+  // one game left with A and B level: each needs their team, and C is out
+  const one = [nflEvent('1', 'KC', 24, 'BUF', 20), nflEvent('2', 'NYG', 10, 'DAL', 3), nflEvent('5', 'GB', 0, 'CHI', 0, 'pre')].map(parseGame);
+  const r1 = weekRace('2026-2-13', one, Object.keys(p), (n, id) => p[n][id]);
+  assert.deepEqual([r1.alive, r1.out, r1.needs], [['A', 'B'], ['C'], {A: ['GB'], B: ['CHI']}]);
+  // one game left: A clinches when B can't catch up
+  const late = [nflEvent('1', 'KC', 24, 'BUF', 20), nflEvent('2', 'NYG', 3, 'DAL', 10), nflEvent('5', 'GB', 0, 'CHI', 0, 'pre')].map(parseGame);
+  const r2 = weekRace('2026-2-13', late, Object.keys(p), (n, id) => p[n][id]);
+  assert.deepEqual([r2.now, r2.alive, r2.clinched], [null, ['A'], 'A']);
+});
+
+test('hot and cold over the last three finished weeks', () => {
+  const wk = k => week;                                   // three decided games a week: KC, DAL, NYJ
+  const p = {Hot: {1: 'KC', 2: 'DAL', 4: 'NYJ'}, Mid1: {1: 'KC', 2: 'NYG', 4: 'NYJ'}, Mid2: {1: 'KC', 2: 'DAL', 4: 'MIA'}, Cold: {1: 'BUF', 2: 'NYG', 4: 'NYJ'}};
+  const pick = (n, k, id) => p[n][id], weeks = ['2026-2-1', '2026-2-2', '2026-2-3'];
+  const h = hotCold(Object.keys(p), weeks, wk, pick);
+  assert.deepEqual(Object.fromEntries(Object.entries(h).map(([n, v]) => [n, v.t])), {Hot: 'hot', Cold: 'cold'});
+  assert.deepEqual(hotCold(Object.keys(p), weeks.slice(0, 2), wk, pick), {}, 'not before three finished weeks');
+});
+
+test('weeks won in a row', () => {
+  const w = [{names: ['A']}, {names: ['A', 'B']}, {names: ['A']}, {names: ['B']}, {names: ['B']}];
+  assert.deepEqual(winStreaks(w), {best: {A: 3, B: 2}, now: {B: 2}});
+  assert.deepEqual(winStreaks([]), {best: {}, now: {}});
+});
+
+test('the season champion, the extras switches and inactive players', () => {
+  const {st} = computeStandings(['A', 'B', 'C'], ['2026-2-1'], () => week, (n, k, id) => ({A: {1: 'KC', 2: 'DAL'}, B: {1: 'KC'}, C: {}})[n][id], {mode: 'total'});
+  assert.deepEqual(champions(st), ['A']);
+  assert.ok(extraOn({}, 'crown') && extraOn({extras: {crown: true}}, 'crown') && !extraOn({extras: {crown: false}}, 'crown'));
+  assert.ok(EXTRAS.includes('autosave'));
+  assert.deepEqual([...inactiveIn({inactive: {Bo: true, Cy: false}})], ['Bo']);
+  assert.deepEqual([...inactiveIn(null)], []);
 });

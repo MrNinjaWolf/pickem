@@ -33,7 +33,7 @@
           "$week": {
             "$profile": {
               "$game": {
-                ".write": "(auth != null && auth.token.email != null && auth.token.email.toLowerCase().endsWith('@pickem.app') && root.child('access').child(auth.token.email.toLowerCase().replace('@pickem.app', '')).child('leagues').child($league).val() === true && $profile.toLowerCase() === auth.token.email.toLowerCase().replace('@pickem.app', '') && root.child('leagues').child($league).child('profiles').child($profile).exists() && (!root.child('kickoffs').child($week).child($game).exists() || root.child('kickoffs').child($week).child($game).val() > now)) || ((auth != null && auth.token.admin === true) && !newData.exists())",
+                ".write": "(auth != null && auth.token.email != null && auth.token.email.toLowerCase().endsWith('@pickem.app') && root.child('access').child(auth.token.email.toLowerCase().replace('@pickem.app', '')).child('leagues').child($league).val() === true && $profile.toLowerCase() === auth.token.email.toLowerCase().replace('@pickem.app', '') && root.child('leagues').child($league).child('profiles').child($profile).exists() && (!root.child('kickoffs').child($week).child($game).exists() || root.child('kickoffs').child($week).child($game).val() > now) && !root.child('leagues').child($league).child('settings').child('inactive').child($profile).exists()) || ((auth != null && auth.token.admin === true) && (!newData.exists() || (root.child('leagues').child($league).child('profiles').child($profile).exists() && (!root.child('kickoffs').child($week).child($game).exists() || root.child('kickoffs').child($week).child($game).val() > now))))",
                 ".validate": "newData.isString() && newData.val().length <= 4 && $game.matches(/^[0-9]+$/)"
               }
             }
@@ -91,6 +91,9 @@
             "champ": {
               ".validate": "newData.isBoolean()"
             },
+            "season": {
+              ".validate": "newData.isBoolean()"
+            },
             "$other": {
               ".validate": false
             }
@@ -98,6 +101,16 @@
           "start": {
             "$name": {
               ".validate": "newData.isString() && newData.val().matches(/^20[0-9][0-9]-[23]-[0-9][0-9]?$/) && $name.length <= 24"
+            }
+          },
+          "extras": {
+            "$key": {
+              ".validate": "$key.matches(/^[a-z]{1,16}$/) && newData.isBoolean()"
+            }
+          },
+          "inactive": {
+            "$name": {
+              ".validate": "newData.val() === true && $name.length <= 24"
             }
           },
           "$other": {

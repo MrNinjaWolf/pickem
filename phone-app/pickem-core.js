@@ -176,6 +176,140 @@ export function weekWinners(key, list, names, pick) {
   return {best, names: tied.filter(p => diff[p] === hi), tied, diff};
 }
 
+/**
+ * Everyone's place for one week (players with at least one decided pick), best first: most correct picks, then (from
+ * Week 12 of 2026) +/- for the week, so 1st place is exactly weekWinners()' winners. Rows: {p, c, l, d, place}; tied
+ * rows share a place.
+ */
+export function weekPlaces(key, list, names, pick) {
+  const tb = weekTiebreak(key);
+  const rows = names.map(p => {
+    let c = 0, l = 0;
+    for (const g of list) { const w = winner(g), x = pick(p, g.id); if (!w || w === 'TIE' || !x) continue; if (x === w) c++; else l++; }
+    return {p, c, l, d: tb ? weekDiff(list, id => pick(p, id)) : 0};
+  }).filter(r => r.c + r.l);
+  rows.sort((a, b) => b.c - a.c || b.d - a.d || byName(a.p, b.p));
+  rows.forEach((r, i) => { r.place = i && rows[i - 1].c === r.c && rows[i - 1].d === r.d ? rows[i - 1].place : i + 1; });
+  return rows;
+}
+
+// ---------------------------------------------------------------- competition extras (Admin > Competition)
+// Each league's administrator switches these on or off (/leagues/<db>/settings/extras); all are on unless switched off.
+// settings/inactive ({name: true}) lists players the administrator has set aside: they're hidden from the Scorecard
+// and Standings, get no reminders or results, and can't pick (the database rules check it) until they're brought back.
+export const EXTRAS = ['crown', 'card', 'gold', 'streaks', 'race', 'awards', 'lone', 'hot', 'defend', 'hall', 'autosave'];
+export const extraOn = (settings, k) => ((((settings || {}).extras) || {})[k]) !== false;
+export const inactiveIn = settings => new Set(Object.keys(((settings || {}).inactive) || {}).filter(n => settings.inactive[n] === true));
+
+/** The players with the season's best rank (usually one), from standings rows in rank order. */
+export const champions = st => { const r = ranks(st); return st.filter((s, i) => r[i] === 1 && s.c + s.l).map(s => s.p); };
+
+/**
+ * The week's awards once it's final. upset: the winning pick the smallest share of the league made (under half, by at
+ * least one player, with three or more picking that game): {id, team, names, of}. ouch: another game most of the
+ * league got wrong: {id, team (the losing team they picked), winner, wrong, of}. Either can be null.
+ */
+export function weekAwards(list, names, pick) {
+  const rows = [];
+  for (const g of list) {
+    const w = winner(g);
+    if (!w || w === 'TIE') continue;
+    const who = names.filter(p => pick(p, g.id)), right = who.filter(p => pick(p, g.id) === w);
+    if (who.length < 3) continue;
+    rows.push({g, w, of: who.length, right, wrong: who.length - right.length, m: Math.abs(g.away.score - g.home.score)});
+  }
+  const up = rows.filter(r => r.right.length && r.right.length / r.of < 0.5)
+    .sort((a, b) => a.right.length / a.of - b.right.length / b.of || a.right.length - b.right.length || b.m - a.m || byDate(a.g, b.g))[0];
+  const ouch = rows.filter(r => r !== up && r.wrong / r.of > 0.5)
+    .sort((a, b) => b.wrong / b.of - a.wrong / a.of || b.wrong - a.wrong || b.m - a.m || byDate(a.g, b.g))[0];
+  return {upset: up ? {id: up.g.id, team: up.w, names: up.right, of: up.of} : null,
+    ouch: ouch ? {id: ouch.g.id, team: ouch.w === ouch.g.away.abbr ? ouch.g.home.abbr : ouch.g.away.abbr, winner: ouch.w, wrong: ouch.wrong, of: ouch.of} : null};
+}
+
+/** Lone-wolf picks: a team only one player picked, in a game three or more players picked. {gameId: name}. */
+export function lonePicks(list, names, pick) {
+  const out = {};
+  for (const g of list) {
+    const who = names.filter(p => pick(p, g.id));
+    if (who.length < 3) continue;
+    for (const t of [g.away.abbr, g.home.abbr]) { const on = who.filter(p => pick(p, g.id) === t); if (on.length === 1) out[g.id] = on[0]; }
+  }
+  return out;
+}
+
+/**
+ * The race for the week while it's being played. names: players with picks this week.
+ * now: who would win if the games being played ended with the current score (null when none is being played).
+ * Then every way the games still to finish could go (up to 16): alive (can still win or tie for the most correct
+ * picks; a tie would go to +/-), out (can't), clinched (has the most in every case, outright), and needs ({name:
+ * [teams]}: the teams that must win for that player to stay in it, when there are any).
+ */
+export function weekRace(key, list, names, pick) {
+  const playing = list.some(g => g.state === 'in');
+  const now = playing ? weekWinners(key, list.map(g => g.state === 'in' ? {...g, state: 'post'} : g), names, pick) : null;
+  const left = list.filter(g => g.state !== 'post'), base = names.map(p => list.filter(g => { const w = winner(g); return w && w !== 'TIE' && pick(p, g.id) === w; }).length);
+  if (left.length > 16 || !names.length) return {now, alive: [...names], out: [], clinched: null, needs: {}, left: left.length};
+  const n = left.length, P = names.length, alive = Array(P).fill(false), always = Array(P).fill(true);
+  const can = names.map(() => left.map(() => [false, false]));     // [player][game][0: away wins, 1: home wins] -> still wins or ties
+  const hits = names.map(p => left.map(g => [pick(p, g.id) === g.away.abbr ? 1 : 0, pick(p, g.id) === g.home.abbr ? 1 : 0]));
+  for (let mask = 0; mask < 1 << n; mask++) {
+    const tot = base.slice();
+    for (let i = 0; i < P; i++) for (let j = 0; j < n; j++) tot[i] += hits[i][j][(mask >> j) & 1];
+    const hi = Math.max(...tot), top = tot.filter(v => v === hi).length;
+    for (let i = 0; i < P; i++) {
+      if (tot[i] === hi) { alive[i] = true; for (let j = 0; j < n; j++) can[i][j][(mask >> j) & 1] = true; }
+      if (tot[i] !== hi || top > 1) always[i] = false;
+    }
+  }
+  const needs = {};
+  names.forEach((p, i) => {
+    if (!alive[i]) return;
+    const must = left.map((g, j) => can[i][j][0] && !can[i][j][1] ? g.away.abbr : can[i][j][1] && !can[i][j][0] ? g.home.abbr : null).filter(Boolean);
+    if (must.length) needs[p] = must;
+  });
+  const clinched = names.find((p, i) => always[i]) || null;
+  return {now, alive: names.filter((p, i) => alive[i]), out: names.filter((p, i) => !alive[i]), clinched, needs, left: n};
+}
+
+/**
+ * Hot and cold over the last three finished weeks: a player's share of correct picks in the weeks they played (a game
+ * they skipped that week counts as a miss), against the whole league's. 10 points better is hot, 10 worse is cold.
+ * Players need two of the three weeks. Returns {name: {t: 'hot' | 'cold', pct, league}}; empty before three weeks.
+ */
+export function hotCold(names, weeks, gamesOf, pickOf) {
+  const last = weeks.filter(k => weekIsFinal(gamesOf(k) || [])).slice(-3);
+  if (last.length < 3) return {};
+  const rows = names.map(p => {
+    let c = 0, n = 0, played = 0;
+    for (const k of last) {
+      const list = (gamesOf(k) || []).filter(g => winner(g) && winner(g) !== 'TIE');
+      if (!list.some(g => pickOf(p, k, g.id))) continue;
+      played++; n += list.length; c += list.filter(g => pickOf(p, k, g.id) === winner(g)).length;
+    }
+    return {p, c, n, played};
+  }).filter(r => r.played >= 2 && r.n);
+  const C = rows.reduce((a, r) => a + r.c, 0), N = rows.reduce((a, r) => a + r.n, 0), out = {};
+  if (rows.length < 3 || !N) return out;
+  for (const r of rows) {
+    const pct = r.c / r.n, league = C / N;
+    if (pct - league >= 0.1) out[r.p] = {t: 'hot', pct, league};
+    else if (league - pct >= 0.1) out[r.p] = {t: 'cold', pct, league};
+  }
+  return out;
+}
+
+/** Weeks won in a row, from computeStandings' winners (in week order): {best: {name: n}, now: {name: n}} (2 or more). */
+export function winStreaks(winners) {
+  const run = {}, best = {}, now = {};
+  for (const w of winners) {
+    for (const p of Object.keys(run)) if (!w.names.includes(p)) delete run[p];
+    for (const p of w.names) { run[p] = (run[p] || 0) + 1; best[p] = Math.max(best[p] || 0, run[p]); }
+  }
+  for (const [p, n] of Object.entries(run)) if (n >= 2) now[p] = n;
+  for (const p of Object.keys(best)) if (best[p] < 2) delete best[p];
+  return {best, now};
+}
+
 /** Rank numbers for rows already in rank order (tied rows share a rank; a row not ranked yet gets null). */
 export const ranks = rows => { let r = 0; return rows.map((s, i) => !s.ranked ? null : (i === 0 || !sameRank(s, rows[i - 1]) ? (r = i + 1) : r)); };
 

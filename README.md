@@ -74,7 +74,8 @@ sees (useful if a future model needs the numbers adjusted in `duoScreen()` in `p
   first, which notifications need).
 - **Weeks:** tap the week's name for the whole season, or swipe sideways on the Scorecard or Picks > All games.
   (In One at a time, a sideways swipe moves between that week's games instead.)
-- **Scorecard:** one compact column per player, with the names pinned at the top while it scrolls.
+- **Scorecard:** one compact column per player, with the names pinned at the top while it scrolls. Your column comes
+  first, then everyone who picked that week; players who haven't picked go last, dimmed.
 - **Standings:** a line at the top says how the league ranks (see below). Arrows show who moved since before
   the latest week, and the **Season race** chart follows everyone's ranking number week by week (tap it for each
   player's number). Tap a player's name (here or on the Scorecard) to compare their picks with yours: how often
@@ -105,6 +106,26 @@ sees (useful if a future model needs the numbers adjusted in `duoScreen()` in `p
   - Loading shows shimmering placeholders; sheets can be dragged down to close; the football turns as you pull
     to refresh; tables that scroll sideways fade at the edge; a short opening screen shows while the app starts.
   - Phones set to **Reduce Motion** get fades instead of movement, and no confetti.
+- **Bragging rights** (each one switched on or off in **Admin > Competition**; the rules are in `pickem-core.js`):
+  - 👑 beside the latest week's winner (Scorecard, Standings, Compare) until the next week is final, and 🏆 beside the
+    defending champion all next season (from the season archive; once the Super Bowl is final, the new champion).
+  - **Winner card:** for four days after a week ends, Picks opens with who won it for everyone: their score, the
+    tiebreaker when it decided it, weeks won in a row, and their best call (a right pick few others made). **See the
+    week** opens it on the Scorecard; the × puts it away.
+  - **Gold column** on the Scorecard for the week's winner once the week is final.
+  - **Weeks won in a row** in the trophy case (and on the winner card).
+  - **Week race** on the Scorecard while the week is being played: who would win if the games being played ended now,
+    who can still win (or tie, which +/- would decide), who's out, who has clinched, and the teams each player needs.
+    With pick privacy on, the part that needs picks waits until every game has kicked off.
+  - **⚡ Lone-wolf picks:** a team only one player picked, in a game three or more picked; it glows if it wins.
+  - **Weekly awards** once a week is final, on the Scorecard and in the results email: Upset of the week (the winning
+    pick the smallest share of the league made, under half) and Ouch (another game most of the league got wrong).
+  - **🔥 / 🧊 hot and cold** on Standings: a player's share of right picks over the last three finished weeks, 10 points
+    better or worse than the league's (players need two of the three weeks).
+  - **Hall of Champions** on Standings: each saved season's champion, CFP bracket winner and most weeks won.
+  - **The end of the season:** when the Super Bowl is final, the champion gets a trophy card with confetti and everyone
+    else a card saying who won and where they finished (Admin > Celebrations); the results email leads with the
+    champion. The season then saves itself to the archive (see Season archive).
 - **Team names:** when the league uses custom team names, a chip beside NFL/CFP (on the NFL page) shows which names
   you see; tap it to choose the league default, Regular names, or any of the league's profiles. The choice is kept
   on that phone. If the administrator makes everyone use one profile, the chip shows it with a lock.
@@ -165,7 +186,9 @@ app is reopened.
 
 A scheduled Netlify function (`netlify/functions/pickem-mail.mjs`) runs every 15 minutes. It sends
 **results emails** once a week is final and **reminders** before kickoff to players still missing
-picks. Each email goes to each person once. Players add their own email (they're asked for one at
+picks. The results email has your record, the week's winner, the weekly awards (when the league shows them) and the
+season standings; after the Super Bowl it leads with the season's champion. The results notification says your place
+too ("You went 9-5, 2nd this week. Jordan won with 11."). Each email goes to each person once. Players add their own email (they're asked for one at
 login), and the administrator can also set them on the Admin page.
 
 1. **Gmail app password.** In the Google account you want to send from, turn on 2-Step Verification,
@@ -250,6 +273,12 @@ The bracket logic is in `phone-app/cfp-core.js`, shared by the app and the email
   the link, username, password and the iPhone Home Screen steps, to paste into a text or email. Someone who
   already has a login (in another league) keeps their password.
 - **Players:** remove, rename (✎, moves all their picks and brackets), and reset a password (🔑).
+  - 🏈 **makes or changes a player's picks** for the week shown on Picks (for someone who sent you their picks). Each
+    game locks at kickoff, as it does for the player (the database rules check it), and every change is listed under
+    Activity.
+  - ⏸ **sets a player aside** (inactive): they're left off the Scorecard (except in weeks they picked) and Standings,
+    get no reminders, results or game notifications, and can't pick until ▶ brings them back. Their picks are kept, so
+    past weeks keep the winners they had. Stored in `settings/inactive`; needs the latest database rules.
 - **Pick privacy** (each database): off by default, so everyone sees all picks as soon as they're made. Turned on,
   each player's picks stay hidden from the others until that game kicks off (the Scorecard shows 🔒 for a game
   someone has picked). The database rules then refuse to send other players' picks, and the app gets them
@@ -274,11 +303,15 @@ The bracket logic is in `phone-app/cfp-core.js`, shared by the app and the email
     notifications don't change, and picks are always saved under the real team.
   - Stored in `/leagues/<db>/names` and `settings/names`; needs the latest database rules.
 - **Celebrations** (each league): which moments get confetti: a player finishing the week's picks, winning the
-  week, a perfect week, and picking a CFP national champion. All are on until switched off; each switch saves
+  week, a perfect week, picking a CFP national champion, and the end of the season. All are on until switched off; each switch saves
   right away. Needs the latest database rules.
+- **Competition** (each league): the bragging rights above, each on until switched off (`settings/extras`). Needs the
+  latest database rules.
 - **Season archive:** save a season's final standings for good (they show under **Past seasons** on
-  Standings for everyone, with how that season was ranked), or download any season's standings as a CSV
-  spreadsheet.
+  Standings for everyone, with how that season was ranked, and in the Hall of Champions), or download any season's
+  standings as a CSV spreadsheet. Once the Super Bowl is final, the season saves itself the next time an
+  administrator opens the app, with its champion (and the CFP bracket winner when the CFP page is on); a switch in
+  the box turns that off.
 - **Activity:** admin changes, password resets and manual sends from the last 6 months.
 - The scheduled job tidies up once a day: records for weeks over 60 days old, used or expired
   reset links, and activity older than 6 months.

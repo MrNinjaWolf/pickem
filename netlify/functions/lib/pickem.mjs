@@ -10,7 +10,8 @@
 import nodemailer from 'nodemailer';
 import {vapidKeys, pushTo} from './push.mjs';
 import {bracketFrom, leaderboard, cfpSeason, ORDER, ROUND_NAMES, SCORING} from '../../../phone-app/cfp-core.js';
-import {ESPN_NFL, periodsFrom, periodOrder as order, parseGame, winner, computeStandings, weekOrder, readRanking, ranks, fmtScore, rankBy, weekWinners} from '../../../phone-app/pickem-core.js';
+import {ESPN_NFL, periodsFrom, periodOrder as order, parseGame, winner, computeStandings, weekOrder, readRanking, ranks, fmtScore, rankBy, weekWinners,
+  weekPlaces, weekAwards, extraOn, inactiveIn} from '../../../phone-app/pickem-core.js';
 export {periodsFrom};
 
 const E = k => (process.env[k] || '').trim();
@@ -147,11 +148,13 @@ export async function send(transport, to, subject, title, lines, {fromName = "NF
 
 // ---------------------------------------------------------------- what to send
 /** Each login with an email, and the databases where it has access and a name on the player list. */
+/** The leagues a login plays in, with their name there. A player the administrator set aside (inactive) in a league
+ *  gets nothing for it: no results, reminders or game notifications. */
 function leaguesOf(d, user) {
   const tagged = ((d.access[user] || {}).leagues) || {};
   return Object.keys(tagged).filter(lg => tagged[lg] === true && d.leagues[lg]).map(lg => {
     const name = Object.keys(d.leagues[lg].profiles || {}).find(n => n.toLowerCase() === user);
-    return name && {lg, name};
+    return name && !inactiveIn(d.leagues[lg].settings).has(name) && {lg, name};
   }).filter(Boolean);
 }
 /** Each player's own choices (Profile page). Anything not switched off is on. The admin settings still apply on top. */
@@ -176,24 +179,55 @@ async function seasonTable(d, lg, season, weekGames) {
   const byWeek = new Map(await Promise.all(weeks.map(async k => [k, await weekGames(k)])));
   const rk = readRanking(db.settings);
   const {st} = computeStandings(Object.keys(db.profiles || {}), weeks, k => byWeek.get(k), (n, k, id) => ((all[k] || {})[n] || {})[id], rk);
-  const rows = st.filter(s => s.ranked && s.c + s.l);
+  const out = inactiveIn(db.settings), rows = st.filter(s => s.ranked && s.c + s.l && !out.has(s.p));   // players set aside are left off
   return {rows, rank: ranks(rows), rk};
 }
 const ordinal = n => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
+const andList = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a.at(-1);
+const isSuperBowl = w => /super bowl/i.test(w.label || '');
+/** The season's champion(s) once the Super Bowl is final: the top of the league's season standings. */
+const champsFrom = t => ((t || {}).rows || []).filter((x, i) => t.rank[i] === 1).map(x => x.p);
+/** "You went 9-5, 2nd this week. Jordan won with 11." for the results notification (the +/- tiebreaker included). */
+export function weekLine(d, lg, name, w) {
+  const names = Object.keys(d.leagues[lg].profiles || {}), rows = weekPlaces(w.key, w.games, names, (n, id) => picksOf(d, lg, w.key, n)[id]);
+  const me = rows.find(r => r.p === name);
+  if (!me) return null;
+  const top = rows.filter(r => r.place === 1), others = top.filter(r => r.p !== name).map(r => r.p), tied = rows.filter(r => r.place === me.place).length > 1;
+  if (me.place === 1) return others.length ? `You went ${me.c}-${me.l} and shared the week with ${andList(others)}.` : `You won the week, ${me.c}-${me.l}!`;
+  return `You went ${me.c}-${me.l}, ${tied ? 'tied ' : ''}${ordinal(me.place)} this week. ${andList(top.map(r => r.p))} won with ${top[0].c}.`;
+}
+/** The week's awards for the results email (when the league shows them). */
+function awardsLine(d, lg, w) {
+  if (!extraOn(d.leagues[lg].settings, 'awards')) return '';
+  const a = weekAwards(w.games, Object.keys(d.leagues[lg].profiles || {}), (n, id) => picksOf(d, lg, w.key, n)[id]), out = [];
+  if (a.upset) out.push(`\u{1F3AF} Upset of the week: <b>${esc(andList(a.upset.names))}</b> ${a.upset.names.length === 1 ? 'alone ' : ''}picked ${esc(a.upset.team)}.`);
+  if (a.ouch) out.push(`\u{1F62C} Ouch: ${a.ouch.wrong === a.ouch.of ? 'everyone' : `${a.ouch.wrong} of ${a.ouch.of}`} picked ${esc(a.ouch.team)}, who lost to ${esc(a.ouch.winner)}.`);
+  return out.join(' ');
+}
 const fmtDiff = s => (s.d > 0 ? '+' : '') + s.d;
 /** One player's place in the email: "Alex .641 (82 of 128)", "Alex 122 (82-46)" or, ranked by correct picks, "Alex 82-46 (+35)". */
 const tableEntry = (x, rk) => rk.mode === 'pct' ? `${esc(x.p)} ${fmtScore(x, 'pct')} (${x.cnt} of ${x.of})`
   : rk.mode === 'total' ? `${esc(x.p)} ${x.c}-${x.l} (${fmtDiff(x)})` : `${esc(x.p)} ${x.score} (${x.c}-${x.l})`;
 
 function doneEmail(d, r, w, next, tables = {}) {
-  const lines = [];
+  const lines = [], sb = isSuperBowl(w), season = w.key.split('-')[0];
+  let crowned = null;
   for (const {lg, name} of r.leagues) {
+    const champs = sb ? champsFrom(tables[lg]) : [];                 // the season is over: the champion comes first
+    if (champs.length) {
+      crowned = crowned || champs;
+      const with_ = champs.filter(c => c !== name);
+      lines.push(!champs.includes(name) ? `\u{1F3C6} <b>${esc(andList(champs))}</b> ${champs.length > 1 ? 'share the' : 'is the'} ${season} ${champs.length > 1 ? 'title' : 'champion'} in <b>${esc(lg)}</b>.`
+        : with_.length ? `\u{1F3C6} <b>You and ${esc(andList(with_))} share the ${season} title</b> in <b>${esc(lg)}</b>!` : `\u{1F3C6} <b>You're the ${season} champion</b> in <b>${esc(lg)}</b>!`);
+    }
     const tally = n => { let c = 0, l = 0; const p = picksOf(d, lg, w.key, n);
       for (const g of w.games) { if (!p[g.id]) continue; const win = winner(g); if (win === 'TIE') continue; if (p[g.id] === win) c++; else l++; } return {c, l}; };
     const me = tally(name), names = Object.keys(d.leagues[lg].profiles || {});
     const win = weekWinners(w.key, w.games, names, (n, id) => picksOf(d, lg, w.key, n)[id]);   // with the +/- tiebreaker (pickem-core.js)
     const tb = win.names.length < win.tied.length ? `, then ${fmtDiff({d: win.diff[win.names[0]]})} on the tiebreaker` : '';
     lines.push(`<b>${esc(lg)}</b>: you went <b>${me.c}-${me.l}</b>.${win.names.length ? ` Week winner: <b>${win.names.map(esc).join(', ')}</b> (${win.best} correct${tb}).` : ''}`);
+    const aw = awardsLine(d, lg, w);
+    if (aw) lines.push(aw);
     const {rows = [], rank = [], rk} = tables[lg] || {}, at = rows.findIndex(x => x.p === name);
     if (rows.length) lines.push(`Season standings by ${esc(rankBy(rk))}${at >= 0 ? ` \u2014 you're <b>${rank[at] === rank[at + 1] || rank[at] === rank[at - 1] ? 'tied ' : ''}${ordinal(rank[at])}</b> of ${rows.length}` : ''}: ` +
       rows.slice(0, 5).map((x, i) => `${rank[i]}. ${x.p === name ? '<b>' : ''}${tableEntry(x, rk)}${x.p === name ? '</b>' : ''}`).join(' \u2022 '));
@@ -202,6 +236,7 @@ function doneEmail(d, r, w, next, tables = {}) {
     const first = Math.min(...next.games.map(g => Date.parse(g.date)));
     lines.push(`<b>${esc(next.label)}</b> picks are open now. The first game kicks off <b>${esc(et(first))}</b>, and each pick locks at its game's kickoff.`);
   }
+  if (crowned) return {subject: `🏆 ${andList(crowned)} ${crowned.length > 1 ? 'share' : 'wins'} the ${season} season`, title: `The ${season} season is over`, lines};
   return {subject: `${w.label} is final${next ? ` — make your ${next.label} picks` : ''}`, title: `${w.label} results are in`, lines};
 }
 // ---------------------------------------------------------------- settings (Admin tab > Emails & notifications)
@@ -406,11 +441,11 @@ async function runPass(transport, log) {
         });
         if (s.resultsPush && canPush) await each(phones, async p => {
           if (was(w.key, 'pushdone', p.user) || !wants(d, p.user, 'resultsPush')) return;
-          const {lg, name} = p.leagues[0], pk = picksOf(d, lg, w.key, name);
-          let c = 0, l = 0;
-          for (const g of w.games) { if (!pk[g.id]) continue; const win = winner(g); if (win === 'TIE') continue; if (pk[g.id] === win) c++; else l++; }
-          if (!c && !l) return;
-          const n = await pushTo(q, keys, p.user, p.subs, {title: `${w.label} is final`, body: `You went ${c}-${l}. Open Pick'Em for the standings.`, url: appUrl(), picksLeft: 0}, log);
+          const {lg, name} = p.leagues[0], line = weekLine(d, lg, name, w);
+          if (!line) return;
+          const champs = isSuperBowl(w) ? champsFrom((await tablesFor([{lg}], w.key.split('-')[0]))[lg]) : [];
+          const crown = champs.length ? (champs.includes(name) ? `🏆 You're the ${w.key.split('-')[0]} champion! ` : `🏆 ${andList(champs)} ${champs.length > 1 ? 'share the title' : 'is the champion'}! `) : '';
+          const n = await pushTo(q, keys, p.user, p.subs, {title: `${w.label} is final`, body: crown + line, url: appUrl(), picksLeft: 0}, log);
           if (n) { await mark(w.key, 'pushdone', p.user); count += n; }
         });
       }
