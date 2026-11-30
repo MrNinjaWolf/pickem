@@ -10,7 +10,7 @@
 import nodemailer from 'nodemailer';
 import {vapidKeys, pushTo} from './push.mjs';
 import {bracketFrom, leaderboard, cfpSeason, ORDER, ROUND_NAMES, SCORING} from '../../../phone-app/cfp-core.js';
-import {ESPN_NFL, periodsFrom, periodOrder as order, parseGame, winner, computeStandings, weekOrder, readRanking, ranks, fmtScore, rankBy} from '../../../phone-app/pickem-core.js';
+import {ESPN_NFL, periodsFrom, periodOrder as order, parseGame, winner, computeStandings, weekOrder, readRanking, ranks, fmtScore, rankBy, weekWinners} from '../../../phone-app/pickem-core.js';
 export {periodsFrom};
 
 const E = k => (process.env[k] || '').trim();
@@ -190,9 +190,10 @@ function doneEmail(d, r, w, next, tables = {}) {
   for (const {lg, name} of r.leagues) {
     const tally = n => { let c = 0, l = 0; const p = picksOf(d, lg, w.key, n);
       for (const g of w.games) { if (!p[g.id]) continue; const win = winner(g); if (win === 'TIE') continue; if (p[g.id] === win) c++; else l++; } return {c, l}; };
-    const me = tally(name), all = Object.keys(d.leagues[lg].profiles || {}).map(n => ({n, ...tally(n)}));
-    const best = Math.max(0, ...all.map(x => x.c)), top = all.filter(x => x.c === best && best > 0).map(x => esc(x.n));
-    lines.push(`<b>${esc(lg)}</b>: you went <b>${me.c}-${me.l}</b>.${top.length ? ` Week winner: <b>${top.join(', ')}</b> (${best} correct).` : ''}`);
+    const me = tally(name), names = Object.keys(d.leagues[lg].profiles || {});
+    const win = weekWinners(w.key, w.games, names, (n, id) => picksOf(d, lg, w.key, n)[id]);   // with the +/- tiebreaker (pickem-core.js)
+    const tb = win.names.length < win.tied.length ? `, then ${fmtDiff({d: win.diff[win.names[0]]})} on the tiebreaker` : '';
+    lines.push(`<b>${esc(lg)}</b>: you went <b>${me.c}-${me.l}</b>.${win.names.length ? ` Week winner: <b>${win.names.map(esc).join(', ')}</b> (${win.best} correct${tb}).` : ''}`);
     const {rows = [], rank = [], rk} = tables[lg] || {}, at = rows.findIndex(x => x.p === name);
     if (rows.length) lines.push(`Season standings by ${esc(rankBy(rk))}${at >= 0 ? ` \u2014 you're <b>${rank[at] === rank[at + 1] || rank[at] === rank[at - 1] ? 'tied ' : ''}${ordinal(rank[at])}</b> of ${rows.length}` : ''}: ` +
       rows.slice(0, 5).map((x, i) => `${rank[i]}. ${x.p === name ? '<b>' : ''}${tableEntry(x, rk)}${x.p === name ? '</b>' : ''}`).join(' \u2022 '));

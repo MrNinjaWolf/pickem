@@ -2,7 +2,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {periodsFrom, periodOrder, weekOrder, weekLabel, parseGame, winner, computeStandings, ranks, fmtPct, fmtDiff, fmtScore, rankBy, readRanking,
-  revealPicks, teamLogo, teamColor} from '../phone-app/pickem-core.js';
+  revealPicks, teamLogo, teamColor, weekWinners, weekDiff, weekTiebreak} from '../phone-app/pickem-core.js';
 import {nflEvent} from './helpers.mjs';
 
 test('the weeks come from ESPN\'s calendar, without the Pro Bowl', () => {
@@ -183,6 +183,39 @@ test('reading the league\'s ranking setting', () => {
   assert.equal(readRanking({rank: {mode: 'nope'}}).mode, 'pct');
   assert.equal(rankBy({mode: 'drop', drop: 1}), "correct picks, leaving out each player's 1 worst week");
   assert.equal(rankBy(readRanking()), 'Pct since joining');
+});
+
+// ---- the week's winner: most correct picks, then (from Week 12 of 2026) +/- for the week
+test('a tie on correct picks goes to +/- for the week, from Week 12 of 2026', () => {
+  // the week: KC beat BUF by 4, DAL beat NYG by 20, SF and SEA tied, NYJ beat MIA by 10
+  const p = {A: {1: 'KC', 2: 'DAL', 4: 'MIA'},          // 2 right: +4 +20 -10 = +14
+    B: {1: 'KC', 2: 'NYG', 4: 'NYJ'},                     // 2 right: +4 -20 +10 = -6
+    C: {2: 'DAL', 4: 'NYJ'}};                             // 2 right, skipped KC-BUF (a loss by its 4): +20 +10 -4 = +26
+  const pick = (n, id) => p[n][id];
+  const w = weekWinners('2026-2-12', week, Object.keys(p), pick);
+  assert.deepEqual([w.best, w.names, w.tied, w.diff], [2, ['C'], ['A', 'B', 'C'], {A: 14, B: -6, C: 26}]);
+  const before = weekWinners('2026-2-11', week, Object.keys(p), pick);     // earlier weeks keep their shared wins
+  assert.deepEqual([before.names, before.diff], [['A', 'B', 'C'], {}]);
+  assert.ok(weekTiebreak('2026-3-1') && weekTiebreak('2027-1-1') && !weekTiebreak('2026-2-11') && !weekTiebreak('2025-3-4'));
+});
+
+test('skipping a game never helps the tiebreaker, and a tie on +/- too is shared', () => {
+  const p = {X: {1: 'KC', 2: 'DAL'},                      // skipped MIA-NYJ: +4 +20, minus its 10 = +14
+    Y: {1: 'KC', 2: 'DAL', 4: 'MIA'}};                    // picked MIA, who lost by 10: +14 as well
+  const pick = (n, id) => p[n][id];
+  assert.equal(weekDiff(week, id => p.X[id]), 14);
+  assert.equal(weekDiff(week, id => p.Y[id]), 14);
+  assert.deepEqual(weekWinners('2026-2-12', week, ['X', 'Y'], pick).names, ['X', 'Y']);
+  assert.deepEqual(weekWinners('2026-2-12', week, ['X'], () => undefined), {best: 0, names: [], tied: [], diff: {}}, 'no correct picks: no winner');
+});
+
+test('weeks won and the trophy case use the tiebreaker', () => {
+  const p = {A: {1: 'KC', 2: 'DAL', 4: 'MIA'}, B: {1: 'KC', 2: 'NYG', 4: 'NYJ'}, C: {2: 'DAL', 4: 'NYJ'}};
+  const {st, winners} = computeStandings(Object.keys(p), ['2026-2-12'], () => week, (n, k, id) => p[n][id], {mode: 'total'});
+  assert.deepEqual(winners, [{key: '2026-2-12', names: ['C'], best: 2, diff: 26}]);
+  assert.deepEqual(st.map(s => [s.p, s.won]).sort(), [['A', 0], ['B', 0], ['C', 1]]);
+  const old = computeStandings(Object.keys(p), ['2026-2-11'], () => week, (n, k, id) => p[n][id], {mode: 'total'});
+  assert.deepEqual(old.winners, [{key: '2026-2-11', names: ['A', 'B', 'C'], best: 2}]);
 });
 
 test('hidden picks: your own always show, others only after kickoff', () => {

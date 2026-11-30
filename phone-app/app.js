@@ -1,6 +1,6 @@
 // NFL Pick'Em web app. Loaded by index.html as a module; the logic shared with the email job is in pickem-core.js.
 import {ESPN_NFL, periodsFrom, periodOrder as order, weekOrder, isPreKey as isPre, weekLabel, parseGame, winner, byDate, weekIsFinal,
-  computeStandings as standingsOf, ranks, fmtPct, fmtDiff, fmtScore, readRanking, RANK_DEFAULT, teamLogo, lightLogo} from './pickem-core.js';
+  computeStandings as standingsOf, ranks, fmtPct, fmtDiff, fmtScore, readRanking, RANK_DEFAULT, teamLogo, lightLogo, weekWinners} from './pickem-core.js';
 import {reduced, replay, confetti, countUp, flip} from './fx.js';
 const $ = s => document.querySelector(s);
 const ESPN = ESPN_NFL + '/scoreboard';
@@ -1460,9 +1460,13 @@ function renderScore() {
 
   const done = games.filter(g => g.state === 'post').length, complete = isComplete();
   $('#sctitle').textContent = `${period.label} \u2014 ` + (!games.length ? 'no games' : complete ? 'FINAL' : `${done} of ${games.length} games final`);
-  const best = Math.max(0, ...W);
-  $('#leader').textContent = best === 0 ? 'No correct picks yet'
-    : (complete ? 'Week winner: ' : 'Leading: ') + cols.filter((p, i) => W[i] === best).join(', ') + ` (${best} correct)`;
+  // the most correct picks; from Week 12 of 2026 a tie goes to +/- for the week (pickem-core.js weekWinners)
+  const w = weekWinners(wk(), games, cols, (p, id) => picks[pk(p, id)]), pm = d => fmtDiff({d});
+  const others = w.tied.filter(p => !w.names.includes(p)), usedTb = Object.keys(w.diff).length > 0;
+  $('#leader').innerHTML = !w.best ? 'No correct picks yet'
+    : (complete ? 'Week winner: ' : 'Leading: ') + `<b>${w.names.map(esc).join(', ')}</b> (${w.best} correct${usedTb ? `, ${pm(w.diff[w.names[0]])}${w.names.length > 1 ? ' each' : ''}` : ''})` +
+      (others.length ? `<small>Also ${w.best} correct: ${others.map(p => `${esc(p)} (${pm(w.diff[p])})`).join(', ')}. +/\u2212 breaks the tie.</small>`
+        : usedTb && w.names.length > 1 ? '<small>Tied on correct picks and on +/\u2212 too, so they share it.</small>' : '');
   $('#scnote').textContent = lgSettings.hidePicks && games.some(g => !(Date.parse(g.date) <= Date.now()))
     ? "\u{1F512} Everyone's picks stay hidden until each game kicks off." : '';
 }
@@ -1790,7 +1794,7 @@ function renderTrophies(st, winners, yr) {
     (s.won ? `<i>&#127942; ${s.won} week${s.won === 1 ? '' : 's'} won</i>` : '') + (s.perfect ? `<i>&#128175; ${s.perfect} perfect week${s.perfect === 1 ? '' : 's'}</i>` : '') +
     (streak > 2 && s.best === streak ? `<i>&#128293; ${streak} right in a row</i>` : '') + '</span></div>').join('');
   box.innerHTML = `<div class="wzbox" style="margin:0 12px 12px"><h4>Trophy case</h4>${rows}` +
-    `<div class="wkw">${winners.slice().reverse().map(w => `<span>${esc(weekLabel(w.key))}: <b>${w.names.map(esc).join(', ')}</b> (${w.best})</span>`).join('')}</div></div>`;
+    `<div class="wkw">${winners.slice().reverse().map(w => `<span>${esc(weekLabel(w.key))}: <b>${w.names.map(esc).join(', ')}</b> (${w.best}${w.diff !== undefined ? `, ${fmtDiff({d: w.diff})}` : ''})</span>`).join('')}</div></div>`;
 }
 
 /** "Your season": weekly correct picks as a bar chart, streaks, and the teams you pick best and worst. */
@@ -3045,7 +3049,7 @@ function weekFx(winners) {
   if (perfect) celebrate({icon: '\u{1F4AF}', title: 'Perfect week!', colors,
     text: `You got all ${n} games right in ${label}${w.names.includes(me) ? (others.length ? `, and shared the week with ${others.join(', ')}` : ', and won the week') : ''}.`});
   else celebrate({icon: '\u{1F3C6}', title: `You won ${label}!`, colors,
-    text: `${c} of ${n} right${others.length ? `, tied with ${others.join(', ')}` : ', the most in the league'}.`});
+    text: `${c} of ${n} right${others.length ? `, tied with ${others.join(', ')}` : w.diff !== undefined ? `, and you won the tiebreaker with ${fmtDiff({d: w.diff})}` : ', the most in the league'}.`});
 }
 function renderHowto() {
   const box = $('#howto'), show = mine(profile) && !seen('howto') && !offseason;
@@ -3066,7 +3070,7 @@ async function openHelp(section) {
     `<p><b>Locks.</b> Each pick locks when its game kicks off. Until then you can change it as often as you like. A game you don't pick scores nothing.</p>` +
     `<p><b>Points.</b> Every correct pick is one point. A tied game counts for nobody.</p>` +
     `<p id="h-rank"><b>Standings.</b> ${esc(rankHelp(ranking()))} Your league's administrator chooses how the standings rank.</p>` +
-    `<p><b>Week winner.</b> Whoever has the most correct picks once every game of the week is final (ties share the win). The trophy case counts weeks won, perfect weeks and the longest run of correct picks.</p>` +
+    `<p><b>Week winner.</b> Whoever has the most correct picks once every game of the week is final. A tie goes to +/\u2212 for the week: each pick adds the points its team won by or subtracts the points it lost by, and a game you didn't pick counts as a loss by its margin, so skipping never helps. Still tied: they share the week. (The tiebreaker started with Week 12 of 2026; ties before then were shared.) The trophy case counts weeks won, perfect weeks and the longest run of correct picks.</p>` +
     `<p><b>Seeing other picks.</b> ${hidden ? "In this league, everyone's picks stay hidden until each game kicks off." : "Everyone's picks show on the Scorecard as soon as they're made."} Tap a name on the Scorecard or Standings to compare their picks with yours.</p>` +
     `<p><b>Preseason.</b> Preseason picks count only toward their own rankings, not the season.</p></section>` +
     `<section id="h-cfp"><h4>College Football Playoff bracket</h4>` +

@@ -126,6 +126,12 @@ app is reopened.
 - Picks lock at kickoff, in the app and in the database rules. The scheduled job saves each game's kickoff
   time every 15 minutes; that part only needs `PICKEM_DB_URL`, `PICKEM_API_KEY` and `PICKEM_MAILER_PASSWORD`,
   so picks lock even before Gmail is set up.
+- **Week winner:** the most correct picks once every game of the week is final. From Week 12 of 2026 on, a tie
+  goes to +/− for the week: each pick adds the points its team won by or subtracts the points it lost by, and a game
+  you didn't pick counts as a loss by its margin (so skipping never helps). Still tied: they share the week. Weeks
+  before then keep their shared wins (`WEEK_TB_FROM` in `pickem-core.js`). The Scorecard's leader line shows the
+  tiebreaker when it decides it, and the trophy case, weeks won, the week's celebration and the results email all
+  use it.
 - **Standings** rank the way each league chooses (**Admin > Standings**), so players who join late aren't
   punished for the weeks they missed. The app, the results emails, the season archive and the CSV all use it:
   - **Pct since joining** (the default): correct picks ÷ the games played since the player's first week.
