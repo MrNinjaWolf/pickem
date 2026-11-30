@@ -63,6 +63,25 @@ export function teamColor(color, alt, fallback = '#555555') {
   return '#' + [n >> 16, n >> 8 & 255, n & 255].map(v => mix(v).toString(16).padStart(2, '0')).join('');
 }
 
+// ---------------------------------------------------------------- custom team names (Admin > Team names)
+// A league can keep naming profiles (/leagues/<db>/names/<id>: {name, teams: {DET: 'Detroit Tigers'}}) that change
+// the full team names shown on the Picks cards; abbreviations, logos, colors, emails and notifications keep the real
+// ones. settings/names: {on, def (the league default), force (a profile everyone must see)}; '' means the real names.
+export const NFL_DIVISIONS = [['AFC East', ['BUF', 'MIA', 'NE', 'NYJ']], ['AFC North', ['BAL', 'CIN', 'CLE', 'PIT']],
+  ['AFC South', ['HOU', 'IND', 'JAX', 'TEN']], ['AFC West', ['DEN', 'KC', 'LV', 'LAC']], ['NFC East', ['DAL', 'NYG', 'PHI', 'WSH']],
+  ['NFC North', ['CHI', 'DET', 'GB', 'MIN']], ['NFC South', ['ATL', 'CAR', 'NO', 'TB']], ['NFC West', ['ARI', 'LAR', 'SF', 'SEA']]];
+/** Which naming profile a player sees ('' for the real names): none while the feature is off; else the profile the
+ *  administrator forces on everyone; else the player's own choice on this phone ('regular' for the real names);
+ *  else the league default. A profile that no longer exists is passed over. */
+export function namesProfile(cfg, profiles, mine) {
+  const c = cfg || {}, has = id => !!(id && profiles && profiles[id]);
+  if (!c.on) return '';
+  if (has(c.force)) return c.force;
+  if (mine === 'regular') return '';
+  if (has(mine)) return mine;
+  return has(c.def) ? c.def : '';
+}
+
 // ---------------------------------------------------------------- games
 /** One game from an ESPN scoreboard event. state: pre, in or post (a postponed game counts as pre). */
 export function parseGame(ev) {

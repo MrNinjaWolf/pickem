@@ -819,6 +819,44 @@ div.rvteam:active{transform:none;box-shadow:inherit}
 /* the Scorecard's leader: the tiebreaker on a second line */
 #leader small{display:block;font-size:12px;font-weight:600;opacity:.85;margin-top:2px}
 #leader:has(small){border-radius:16px}
+/* ---------- team names: the chip at the top, the real name under a custom one, the picker, Admin and the editor */
+.brand{min-width:0}
+.nchip{flex:0 1 auto;min-width:0;max-width:132px;display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);background:var(--surface);color:var(--text);border-radius:999px;padding:6px 10px;font:inherit;font-size:12px;font-weight:700;letter-spacing:0;margin-left:2px}
+.nchip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.nchip i{font-style:normal;color:var(--muted);flex:none;font-size:11px}
+.nchip.locked{border-color:rgba(255,197,61,.45)}
+.team .real,.wzteam .real{display:block;font-size:10px;opacity:.6;text-align:center;line-height:1.15;margin-top:1px}
+.wzteam .real{font-size:11px}
+.nopts{display:grid;gap:8px}
+.nopt{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;text-align:left;padding:12px 14px;border-radius:14px;border:1px solid var(--line);background:var(--surface);color:var(--text);font:inherit}
+.nopt span{min-width:0}
+.nopt b{display:block;font-size:15px;overflow-wrap:anywhere}
+.nopt small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+.nopt i{font-style:normal;color:var(--green);font-weight:900;font-size:18px}
+.nopt.on{border-color:var(--green);background:var(--surface2)}
+.tnlist{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.tnlist li{display:flex;align-items:center;gap:6px;padding:8px 8px 8px 12px;border-radius:12px;background:var(--surface);border:1px solid var(--line)}
+.tnlist li .nm{flex:1;min-width:0;font-weight:700;overflow-wrap:anywhere}
+.tnlist li .nm small{display:block;font-weight:600;font-size:12px;color:var(--muted)}
+.tnlist li .btn{flex:none;padding:8px 10px;font-size:13px}
+.tnlist .x{border:0;background:rgba(248,113,113,.12);color:var(--bad);width:32px;height:32px;border-radius:10px;font-size:16px;flex:none;padding:0}
+.tnlist .x.key{background:rgba(255,197,61,.12);color:var(--text);font-size:14px}
+.tnaddrow{margin-top:8px}
+.tnaddrow input{flex:1;min-width:0;margin:0}
+.tnaddrow .btn{flex:none}
+#tnbox select{margin:0}
+.tnhelp{font-size:12px;margin:4px 2px 0}
+.tned .tnpos{display:flex;justify-content:space-between;align-items:baseline;font-size:13px;color:var(--muted);margin:0 2px 6px}
+.tned .tnpos b{color:var(--text);font-size:15px}
+.tnteam{display:flex;flex-direction:column;align-items:center;gap:4px;padding:18px 12px;margin:10px 0 12px;border-radius:20px;border:1px solid var(--line);background:linear-gradient(180deg,var(--c) -40%,rgba(255,255,255,.03) 70%),var(--surface)}
+.tnteam img{width:120px;height:120px;object-fit:contain;filter:drop-shadow(0 8px 14px rgba(0,0,0,.45))}
+.tnteam b{font-size:24px;font-weight:800}
+.tnteam span{font-size:14px;opacity:.85}
+.tnlabel{display:block;font-size:12px;font-weight:700;color:var(--muted);margin:0 2px 4px}
+#tnin{width:100%;margin:0}
+.tnsave{min-height:18px;margin:6px 2px 8px;font-size:12px;color:var(--green)}
+.tnsave.bad{color:var(--bad)}
+.tnnav .btn{flex:1}
 /* Reduce Motion: nothing slides, springs or keeps pulsing; things fade in instead */
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{animation-iteration-count:1!important;scroll-behavior:auto!important}

@@ -64,6 +64,20 @@
               ".validate": false
             }
           },
+          "names": {
+            "on": {
+              ".validate": "newData.isBoolean()"
+            },
+            "def": {
+              ".validate": "newData.isString() && newData.val().length <= 24"
+            },
+            "force": {
+              ".validate": "newData.isString() && newData.val().length <= 24"
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
           "fx": {
             "allset": {
               ".validate": "newData.isBoolean()"
@@ -92,6 +106,27 @@
         },
         "$other": {
           ".validate": false
+        },
+        "names": {
+          ".read": "auth != null && auth.token.email != null && auth.token.email.toLowerCase().endsWith('@pickem.app') && root.child('access').child(auth.token.email.toLowerCase().replace('@pickem.app', '')).child('leagues').child($league).val() === true",
+          "$pid": {
+            ".write": "auth != null && auth.token.admin === true",
+            ".validate": "$pid.matches(/^[a-z0-9]+$/) && $pid.length <= 24 && newData.hasChild('name')",
+            "name": {
+              ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 200"
+            },
+            "at": {
+              ".validate": "newData.isNumber()"
+            },
+            "teams": {
+              "$abbr": {
+                ".validate": "$abbr.matches(/^[A-Z][A-Z][A-Z]?[A-Z]?$/) && newData.isString() && newData.val().length <= 500"
+              }
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
         },
         "archive": {
           ".read": "auth != null && auth.token.email != null && auth.token.email.toLowerCase().endsWith('@pickem.app') && root.child('access').child(auth.token.email.toLowerCase().replace('@pickem.app', '')).child('leagues').child($league).val() === true",

@@ -19,7 +19,8 @@
 <header class="top">
   <div class="toprow">
     <div class="brand"><span class="ball">&#127944;</span><span id="brandtxt">Pick<b>'Em</b></span>
-      <div class="lsw hide" id="lsw" role="tablist" aria-label="League"><button id="m-nfl" class="on" type="button" role="tab" aria-selected="true">NFL</button><button id="m-cfp" type="button" role="tab" aria-selected="false">CFP</button></div></div>
+      <div class="lsw hide" id="lsw" role="tablist" aria-label="League"><button id="m-nfl" class="on" type="button" role="tab" aria-selected="true">NFL</button><button id="m-cfp" type="button" role="tab" aria-selected="false">CFP</button></div>
+      <button id="namesbtn" class="nchip hide" type="button" aria-haspopup="dialog"></button></div>
     <div class="hr hide" id="hdrright">
       <button id="helpbtn" class="helpbtn" type="button" aria-label="How it works" aria-haspopup="dialog">?</button>
       <button id="acctbtn" class="me" type="button" aria-label="Your profile">
@@ -247,6 +248,21 @@
           </div>
           <div class="row"><button type="button" class="btn" id="rksave">Save</button></div>
           <div class="err" id="rkmsg"></div>
+        </div>
+        <div class="wzbox ns" id="tnbox">
+          <h3 style="margin:0">Team names</h3>
+          <p class="muted" style="margin:4px 0 0">Custom NFL team names for <b id="tnlg"></b>. They show on the Picks cards, with the real name underneath; abbreviations, logos, emails and notifications stay the same. Players choose which names they see from the chip at the top of the NFL page.</p>
+          <label class="sw"><input type="checkbox" id="tn-on"><span>Use custom team names in this league</span></label>
+          <h4>Naming profiles</h4>
+          <ul class="tnlist" id="tnlist"></ul>
+          <div class="row tnaddrow"><input id="tnnew" type="text" placeholder="New profile name" aria-label="New profile name" autocomplete="off"><button type="button" class="btn" id="tnadd">New profile</button></div>
+          <h4>League default</h4>
+          <select id="tndef" aria-label="League default team names"></select>
+          <p class="muted tnhelp">What players see until they choose their own.</p>
+          <h4>Make everyone use</h4>
+          <select id="tnforce" aria-label="Make everyone use these team names"></select>
+          <p class="muted tnhelp">While a profile is chosen here, nobody can pick their own (the chip shows it with a lock). Set it back and each player's own choice returns.</p>
+          <div class="err" id="tnmsg"></div>
         </div>
         <div class="wzbox ns" id="fxbox">
           <h3 style="margin:0">Celebrations</h3>

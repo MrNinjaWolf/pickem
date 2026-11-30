@@ -108,6 +108,25 @@ test('celebrations: the administrator switches each one on or off', async () => 
   await assertSucceeds(read(as.alex, set + '/fx'));
 });
 
+test('team names: the administrator keeps naming profiles, the league reads them', async () => {
+  const lg = 'leagues/family';
+  await assertSucceeds(write(as.admin, lg + '/names/p1', {name: 'Funny names', at: 1, teams: {DET: 'Detroit Tigers', NE: ''}}));
+  await assertSucceeds(write(as.admin, lg + '/names/p1/teams/KC', 'Kansas City Kittens'));
+  await assertSucceeds(as.admin.ref(lg + '/names/p1/teams/KC').remove());
+  await assertFails(write(as.admin, lg + '/names/p1/teams/detroit', 'x'));                   // a team abbreviation, in capitals
+  await assertFails(write(as.admin, lg + '/names/p2', {teams: {DET: 'x'}}));                   // a profile has a name
+  await assertFails(write(as.admin, lg + '/names/P-2', {name: 'x'}));
+  await assertFails(write(as.admin, lg + '/names/p1/color', 'red'));
+  await assertFails(write(as.alex, lg + '/names/p1/teams/DET', 'Detroit Bears'));            // players can't edit them
+  await assertSucceeds(read(as.alex, lg + '/names'));
+  await assertFails(read(as.eve, lg + '/names'));
+  await assertSucceeds(write(as.admin, lg + '/settings/names', {on: true, def: 'p1', force: ''}));
+  await assertFails(write(as.admin, lg + '/settings/names', {on: 'yes'}));
+  await assertFails(write(as.admin, lg + '/settings/names', {on: true, other: 1}));
+  await assertFails(write(as.alex, lg + '/settings/names/force', 'p1'));
+  await assertSucceeds(as.admin.ref(lg + '/names/p1').remove());
+});
+
 test('emails: your own only; the administrator and the mailer read all', async () => {
   await assertSucceeds(read(as.alex, 'emails/alex'));
   await assertFails(read(as.alex, 'emails/sam'));
