@@ -222,7 +222,11 @@ same logins and player list as the Pick'Em database. Its tabs:
 
 - **Live:** College Football Playoff games and games with a Top 25 team, with play-by-play. (The NFL
   Live tab stays NFL-only.)
-- **Top 25:** the committee's CFP ranking during the season, the AP Top 25 the rest of the year.
+- **Top 25:** the AP Top 25 until the committee's first CFP ranking of the season; from then on, the latest CFP
+  ranking for the rest of that season, never the AP poll again (`topPoll` in `cfp-core.js`). ESPN's list of current
+  rankings leaves the CFP ranking out between Sunday's polls and the committee's Tuesday release, and in bowl season,
+  so the app keeps the latest CFP ranking it has seen on the phone, and a phone that hasn't seen one looks back a
+  few weeks for it.
 - **Bracket:** before Selection Sunday, a card explains the bracket challenge above a projected bracket "if
   the season ended this week" from that week's Top 25, with arrows to earlier weeks. Once ESPN lists all 12
   teams, everyone gets an email and a notification. Opening the bracket the first time shows how it works and

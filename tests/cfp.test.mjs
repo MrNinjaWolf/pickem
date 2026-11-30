@@ -1,7 +1,7 @@
 // The College Football Playoff bracket: phone-app/cfp-core.js
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {bracketFrom, pickedSides, tidyPicks, scoreBracket, leaderboard, points, cfpSeason, projectField, projectedBracket, ORDER} from '../phone-app/cfp-core.js';
+import {bracketFrom, pickedSides, tidyPicks, scoreBracket, leaderboard, points, cfpSeason, projectField, projectedBracket, ORDER, topPoll, slimPoll} from '../phone-app/cfp-core.js';
 import {cfpEvent, cfpFirstRound} from './helpers.mjs';
 
 const t = n => String(100 + n);                         // team id for seed n (see helpers.mjs)
@@ -71,4 +71,21 @@ test('projected field: five best conference champions get in, seeded by ranking'
   const br = projectedBracket(f.field);
   assert.equal(br.set, true);
   assert.ok(ORDER.every(k => br.slot[k]));
+});
+
+test('Top 25: the AP poll until the CFP rankings start, then CFP rankings for the rest of that season', () => {
+  const poll = (type, date, week, year = 2026) => ({type, date, shortHeadline: `${year} ${type} Week ${week}`, season: {year},
+    ranks: [{current: 1, previous: 2, recordSummary: '12-0', team: {id: '61', location: 'Georgia', name: 'Bulldogs', color: 'ba0c2f', logos: [{href: 'x.png', rel: ['full', 'default']}], links: [1, 2, 3]}}]});
+  const ap9 = poll('ap', '2026-10-25T07:00Z', 9), ap14 = poll('ap', '2026-11-29T08:00Z', 14);
+  const cfp13 = poll('cfp', '2026-11-24T08:00Z', 13), cfp14 = poll('cfp', '2026-12-01T08:00Z', 14), cfpLast = poll('cfp', '2025-12-07T08:00Z', 15, 2025);
+  assert.equal(topPoll([ap9], null, 2026), ap9, 'before the CFP rankings: AP');
+  assert.equal(topPoll([cfp13, ap14], null, 2026), cfp13, 'once they are out: CFP');
+  assert.equal(topPoll([ap14], cfp13, 2026), cfp13, 'Sunday to Tuesday, when ESPN leaves the CFP ranking out: still the last CFP ranking');
+  assert.equal(topPoll([cfp14, ap14], cfp13, 2026), cfp14, 'a newer CFP ranking replaces the kept one');
+  assert.equal(topPoll([ap14], cfpLast, 2026), ap14, "last season's CFP ranking doesn't count");
+  assert.equal(topPoll([cfpLast, ap9], null, 2026), ap9);
+  assert.equal(topPoll([], null, 2026), null);
+  const slim = slimPoll(cfp13);
+  assert.deepEqual([slim.type, slim.season.year, slim.ranks[0].team.location, slim.ranks[0].team.logos[0].href, slim.ranks[0].team.links], ['cfp', 2026, 'Georgia', 'x.png', undefined]);
+  assert.equal(topPoll([ap14], slim, 2026), slim, 'a kept (slimmed) ranking still counts');
 });
