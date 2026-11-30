@@ -2157,11 +2157,12 @@ function cfpTopHtml() {
   const name = p.type === 'cfp' ? 'College Football Playoff Rankings' : 'AP Top 25';
   const week = (p.shortHeadline || p.headline || '').replace(/^.*?-\s*/, '').replace(/^.*?(Week \d+|Final.*)$/, '$1');
   const rows = (p.ranks || []).slice(0, 25).map(r => {
-    const t = r.team || {}, logo = ((t.logos || [])[0] || {}).href || t.logo || '';
+    const t = r.team || {}, logos = t.logos || [];   // the dark-background logo and a team color that shows on the dark rows
+    const logo = teamLogo((logos.find(l => (l.rel || []).includes('default')) || logos[0] || {}).href || t.logo || '', 96);
     const prev = r.previous || 0, mv = prev ? prev - r.current : null;
     const school = t.location || t.nickname || t.name || '', mascot = t.name && t.name !== school ? t.name : '';   // ESPN: location "Georgia", name "Bulldogs"
     const tr = mv === null ? '<span class="mv nw">NEW</span>' : mv > 0 ? `<span class="mv up">▲${mv}</span>` : mv < 0 ? `<span class="mv dn">▼${-mv}</span>` : '<span class="mv">–</span>';
-    return `<li style="--c:${esc(t.color ? '#' + t.color : '#334155')}"><span class="n">${r.current}</span>${logo ? `<img src="${esc(logo)}" alt="" loading="lazy">` : '<span></span>'}` +
+    return `<li style="--c:${esc(teamColor(t.color, t.alternateColor, '#334155'))}"><span class="n">${r.current}</span>${logo ? `<img src="${esc(logo)}" alt="" loading="lazy">` : '<span></span>'}` +
       `<span class="tm"><b>${esc(school)}</b><span>${esc(mascot)}</span></span><span class="rec">${esc(r.recordSummary || '')}</span>${tr}</li>`;
   }).join('');
   const set = cfp.br && cfp.br.set;
