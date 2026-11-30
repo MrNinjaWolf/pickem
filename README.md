@@ -226,7 +226,8 @@ same logins and player list as the Pick'Em database. Its tabs:
   ranking for the rest of that season, never the AP poll again (`topPoll` in `cfp-core.js`). ESPN's list of current
   rankings leaves the CFP ranking out between Sunday's polls and the committee's Tuesday release, and in bowl season,
   so the app keeps the latest CFP ranking it has seen on the phone, and a phone that hasn't seen one looks back a
-  few weeks for it.
+  few weeks for it. Each row uses the team's dark-background logo and a team color that shows on the dark screen
+  (`teamLogo` and `teamColor`), like the bracket.
 - **Bracket:** before Selection Sunday, a card explains the bracket challenge above a projected bracket "if
   the season ended this week" from that week's Top 25, with arrows to earlier weeks. Once ESPN lists all 12
   teams, everyone gets an email and a notification. Opening the bracket the first time shows how it works and
