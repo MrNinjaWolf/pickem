@@ -46,6 +46,9 @@ an iPhone touch screen. Folded (the 5.4" cover screen), it uses one column like 
 - **CFP bracket:** the whole bracket fits on screen without scrolling sideways.
 - **Profile and Admin:** settings in two columns.
 
+On the Duo, folded or unfolded, the tabs sit in the strip down the right edge, under the clock, instead of a row at
+the bottom (the app spots the strip as a right safe-area inset with none on the left; `checkRail()` in `app.js`).
+
 **Settings > Layout** (on those screens) can force one or two columns, and shows the screen size the app
 sees (useful if a future model needs the numbers adjusted in `duoScreen()` in `phone-app/app.js`).
 

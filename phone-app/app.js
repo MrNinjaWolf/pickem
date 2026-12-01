@@ -96,7 +96,17 @@ function measureHeader() {
   if (!top) return;
   root.setProperty('--hdr', top.offsetHeight + 'px');
 }
+/** The iPhone Duo (folded or unfolded) keeps a strip down the right edge for the clock and the camera, which the page
+ *  can't use (a right safe-area inset with none on the left, unlike an iPhone on its side). The tabs move into that
+ *  strip, under the clock, instead of taking a row at the bottom. */
+function checkRail() {
+  const px = side => parseFloat(getComputedStyle($('#insetprobe')).getPropertyValue(side)) || 0;
+  const r = px('width'), l = px('min-width'), on = /iPhone/.test(navigator.userAgent) && r >= 30 && l < 10;
+  document.documentElement.classList.toggle('rail', on);
+  document.documentElement.style.setProperty('--railw', on ? r + 'px' : '0px');
+}
 function checkDuo() {
+  checkRail();
   const pref = LS('layout') || 'auto', d = pref === 'duo' || (pref === 'auto' && (duoScreen() || wideScreen()));
   measureHeader();
   if ($('#scrinfo')) $('#scrinfo').textContent = `This screen: ${innerWidth} \u00D7 ${innerHeight} points${duoScreen() ? ' (an unfolded iPhone Duo)' : ''}. Using ${d ? 'two columns' : 'one column'}.`;

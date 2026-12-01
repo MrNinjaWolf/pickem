@@ -1104,3 +1104,14 @@ td.pk.bad.land .in{animation:landBad .5s var(--ease)}
   @keyframes blurIn{from{opacity:0}to{opacity:1}}
   .skel::after{display:none}
 }
+
+/* ---------- iPhone Duo: the tabs in the strip down the right edge (beside the clock), instead of a row at the bottom */
+#insetprobe{position:fixed;top:0;right:0;height:0;width:env(safe-area-inset-right,0px);min-width:env(safe-area-inset-left,0px);visibility:hidden;pointer-events:none}
+html.rail{--tab:0px}
+html.rail .tabbar{left:auto;right:0;width:var(--railw);background:transparent;border-top:0;padding:0 2px calc(env(safe-area-inset-bottom) + var(--sp3))}
+html.rail .tabs{display:flex;flex-direction:column;gap:6px;height:auto;padding:0}
+html.rail .tabs button{height:60px;padding:0;font-family:var(--display);font-stretch:75%;font-size:min(var(--t11),11px);gap:3px}
+html.rail .tabs button.on{background:var(--s3)}
+html.rail .tabind{display:none}
+html.rail .tabs .cnt{top:2px;left:calc(50% + 4px)}
+html.rail #toast{bottom:calc(env(safe-area-inset-bottom) + var(--sp4))}
