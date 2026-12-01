@@ -21,4 +21,4 @@ export default async req => {
   return n ? reply({ok: true, sent: n}) : reply({error: "Couldn't reach your phone. Turn notifications off and on again."}, 500);
 };
 
-export const config = {path: '/api/test-push'};
+export const config = {path: '/api/test-push', rateLimit: {windowLimit: 6, windowSize: 60, aggregateBy: ['ip', 'domain']}};

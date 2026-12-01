@@ -25,4 +25,4 @@ export default async req => {
   return reply({ok: true, user: rec.user});
 };
 
-export const config = {path: '/api/reset'};
+export const config = {path: '/api/reset', rateLimit: {windowLimit: 12, windowSize: 60, aggregateBy: ['ip', 'domain']}};

@@ -17,4 +17,4 @@ export default async req => {
   catch (e) { return reply({error: e.message}, 500); }
 };
 
-export const config = {path: '/api/admin-send'};
+export const config = {path: '/api/admin-send', rateLimit: {windowLimit: 10, windowSize: 60, aggregateBy: ['ip', 'domain']}};

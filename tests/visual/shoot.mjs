@@ -1,0 +1,154 @@
+// Screenshots of every page of the app, against a made-up league and real ESPN games, plus a few checks:
+// - no page scrolls sideways (at 320-430 px wide),
+// - a player named like an HTML tag stays text (nothing gets injected),
+// - no errors in the browser console.
+//
+// Needs Playwright with Chromium (not a dependency of the site):  npm install --no-save playwright && npx playwright install chromium
+// Run:  npm run shots              (iPhone 13 size)        npm run shots -- --all     (iPhone SE, 13 and Pro Max)
+//       npm run shots -- --reduce  (with Reduce Motion)    npm run shots -- --only picks,admin
+// The pictures go in tests/visual/out/ (not saved in git).
+import {createRequire} from 'node:module';
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+const {chromium, devices} = createRequire(import.meta.url)('playwright');
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const APP = path.join(HERE, '../../phone-app');
+const OUT = path.join(HERE, 'out');
+const args = process.argv.slice(2);
+const ALL = args.includes('--all'), REDUCE = args.includes('--reduce');
+const ONLY = (args[args.indexOf('--only') + 1] || '').split(',').filter(x => args.includes('--only') && x);
+const SIZES = ALL ? [['se', devices['iPhone SE']], ['13', devices['iPhone 13']], ['max', devices['iPhone 15 Pro Max'] || devices['iPhone 14 Pro Max']]]
+  : [['13', devices['iPhone 13']]];
+
+// ---- the app's own files, served the way Netlify would
+const TYPES = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml',
+  '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.json': 'application/json'};
+const server = http.createServer((req, res) => {
+  let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  if (p.endsWith('/')) p += 'index.html';
+  const file = path.join(APP, path.normalize(p).replace(/^(\.\.[/\\])+/, ''));
+  fs.readFile(file, (err, buf) => {
+    if (err) { fs.readFile(path.join(APP, '404.html'), (e2, b404) => { res.writeHead(404, {'content-type': 'text/html'}); res.end(b404 || 'Not found'); }); return; }
+    res.writeHead(200, {'content-type': TYPES[path.extname(file)] || 'application/octet-stream'}); res.end(buf);
+  });
+});
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+const BASE = `http://127.0.0.1:${server.address().port}`;
+
+// ---- a made-up league: real games from ESPN, picks for eight players (one of them named like an HTML tag)
+const ESPN = 'https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard';
+const DB = 'https://demo-pickem.firebaseio.com', LG = 'Sunday Crew';
+const XSS = '<img src=x onerror=window.__xss=1>';
+const PLAYERS = ['dakota', 'jordan', 'sam', 'riley', 'casey', 'morgan', 'taylor', XSS];
+const SKILL = {dakota: .66, jordan: .7, sam: .6, riley: .62, casey: .55, morgan: .64, taylor: .58, [XSS]: .6};
+let seed = 7;
+const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const cur = await (await fetch(ESPN)).json();
+const YEAR = cur.season.year, NOW = cur.season.type === 2 ? cur.week.number : 18;
+const weeks = {};
+for (let w = 1; w <= Math.min(18, NOW + 1); w++) {
+  const j = await (await fetch(`${ESPN}?limit=100&dates=${YEAR}&seasontype=2&week=${w}`)).json();
+  weeks[w] = (j.events || []).map(e => {
+    const c = e.competitions[0], h = c.competitors.find(x => x.homeAway === 'home'), a = c.competitors.find(x => x.homeAway === 'away');
+    return {id: e.id, state: e.status.type.state, home: h.team.abbreviation, away: a.team.abbreviation, hw: h.winner, aw: a.winner};
+  });
+}
+const picks = {};
+for (const w of Object.keys(weeks).map(Number)) {
+  const key = `${YEAR}-2-${w}`; picks[key] = {};
+  for (const p of PLAYERS) {
+    if (p === 'casey' && w < 4) continue;                              // joined late
+    if (w > NOW && (p === 'dakota' || rnd() < .5)) continue;          // next week: you haven't picked yet
+    const m = picks[key][p] = {};
+    for (const g of weeks[w]) {
+      if (w === NOW && p === 'dakota' && g.state === 'pre') continue;   // this week: a game still to pick
+      const right = g.hw ? g.home : g.aw ? g.away : (rnd() < .5 ? g.home : g.away);
+      m[g.id] = rnd() < SKILL[p] ? right : (right === g.home ? g.away : g.home);
+    }
+  }
+}
+const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url');
+const jwt = b64({alg: 'none'}) + '.' + b64({admin: true, email: 'dakota@pickem.app', exp: 4102444800}) + '.x';
+const settings = {};
+const reply = (route, body) => route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify(body)});
+
+async function fake(route) {
+  const req = route.request(), u = new URL(req.url());
+  if (u.origin === BASE && u.pathname === '/api/config') return reply(route, {databaseUrl: DB, apiKey: 'demo', vapidPublicKey: '', admin: 'dakota'});
+  if (u.origin === BASE && u.pathname.startsWith('/api/')) return reply(route, {});
+  if (u.hostname === 'identitytoolkit.googleapis.com') return reply(route, {idToken: jwt, refreshToken: 'r', expiresIn: '3600'});
+  if (u.hostname === 'securetoken.googleapis.com') return reply(route, {id_token: jwt, refresh_token: 'r', expires_in: '3600'});
+  if (u.hostname.endsWith('firebaseio.com')) {
+    if ((req.headers().accept || '').includes('event-stream')) return route.abort();
+    if (req.method() !== 'GET') return reply(route, null);
+    const p = decodeURIComponent(u.pathname.replace(/\.json$/, ''));
+    const map = {'/access/dakota/leagues': {[LG]: true}, [`/leagues/${LG}/profiles`]: Object.fromEntries(PLAYERS.map(x => [x, true])),
+      [`/leagues/${LG}/picks`]: picks, [`/leagues/${LG}/settings`]: settings, '/settings/cfp': {on: true}, '/emails/dakota': 'dakota@example.com',
+      '/emails': {dakota: 'dakota@example.com'}};
+    return reply(route, map[p] ?? null);
+  }
+  if (/(^|\.)espn(cdn)?\.com$/.test(u.hostname)) {          // through Node, so it works wherever Node can reach ESPN
+    try {
+      const r = await fetch(u.href), body = Buffer.from(await r.arrayBuffer());
+      return route.fulfill({status: r.status, body, headers: {'content-type': r.headers.get('content-type') || 'application/octet-stream', 'access-control-allow-origin': '*'}});
+    } catch (e) { return route.abort(); }
+  }
+  return route.continue();
+}
+
+// ---- the pages
+const problems = [];
+fs.mkdirSync(OUT, {recursive: true});
+const browser = await chromium.launch();
+for (const [size, device] of SIZES) {
+  const ctx = await browser.newContext({...device, deviceScaleFactor: 1, timezoneId: 'America/Chicago', reducedMotion: REDUCE ? 'reduce' : 'no-preference'});
+  const page = await ctx.newPage();
+  page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|ERR_FAILED|EventSource/.test(m.text())) problems.push(`[${size}] console: ${m.text()}`); });
+  page.on('pageerror', e => problems.push(`[${size}] page error: ${e.message}`));
+  await page.route('**/*', fake);
+  const want = name => !ONLY.length || ONLY.some(o => name.includes(o));
+  const settle = () => page.waitForTimeout(1600);
+  async function check(name, {full = false} = {}) {
+    await settle();
+    const r = await page.evaluate(() => ({w: document.documentElement.scrollWidth, vw: innerWidth, xss: !!window.__xss || !!document.querySelector('img[src="x"]')}));
+    if (r.w > r.vw) problems.push(`[${size}] ${name}: the page scrolls sideways (${r.w}px wide in a ${r.vw}px screen)`);
+    if (r.xss) problems.push(`[${size}] ${name}: a player's name was read as HTML`);
+    if (want(name)) await page.screenshot({path: path.join(OUT, `${size}-${name}.png`), fullPage: full});
+  }
+  const tap = async sel => { const l = page.locator(sel).first(); if (await l.isVisible().catch(() => false)) await l.click(); };
+
+  await page.goto(BASE + '/');
+  await page.waitForSelector('#lguser', {state: 'visible'});
+  await check('01-login');
+  await page.fill('#lguser', 'dakota'); await page.fill('#lgpass', 'password'); await page.click('#lgbtn');
+  await page.waitForSelector('#app:not(.hide)', {timeout: 20000});
+  await page.waitForTimeout(3500);
+  await check('02-picks');
+  await check('02-picks-full', {full: true});
+  await tap('#wknext'); await page.waitForTimeout(2500);
+  await check('03-picks-next');
+  await check('03-picks-next-full', {full: true});
+  await tap('[data-view=all]');
+  await check('04-picks-all-full', {full: true});
+  await tap('#wkprev'); await page.waitForTimeout(1500);
+  await tap('#t-score'); await check('05-scorecard');
+  await tap('#t-stand'); await page.waitForTimeout(4000); await check('06-standings'); await check('06-standings-full', {full: true});
+  await tap('#t-live'); await check('07-live');
+  await tap('#t-picks'); await page.waitForTimeout(800);
+  await tap('#wkmid'); await check('08-weeks-sheet');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(500);
+  await tap('#acctbtn'); await check('09-profile'); await check('09-profile-full', {full: true});
+  await tap('[data-ptab=admin]'); await check('10-admin'); await check('10-admin-full', {full: true});
+  await tap('#m-cfp'); await page.waitForTimeout(3000); await check('11-cfp');
+  await tap('#c-br'); await page.waitForTimeout(2000); await check('12-cfp-bracket');
+  await page.goto(BASE + '/no-such-page'); await check('13-404');
+  await ctx.close();
+}
+await browser.close();
+server.close();
+console.log(`Screenshots in ${path.relative(process.cwd(), OUT)}/`);
+if (problems.length) { console.log('\nProblems:\n' + [...new Set(problems)].map(p => '- ' + p).join('\n')); process.exitCode = 1; }
+else console.log('No problems found.');

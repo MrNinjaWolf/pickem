@@ -4,10 +4,11 @@
   "description": "Used by the Netlify functions (emails, notifications, admin tools) and the tests. The web app itself has no build step.",
   "scripts": {
     "test": "node --test \"tests/*.test.mjs\"",
+    "shots": "node tests/visual/shoot.mjs",
     "test:rules": "firebase emulators:exec --only database --project demo-pickem \"node --test tests/rules/rules.test.mjs\""
   },
   "dependencies": {
-    "nodemailer": "7.0.13",
+    "nodemailer": "10.6.2",
     "web-push": "3.6.7"
   }
 }

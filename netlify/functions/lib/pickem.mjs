@@ -26,11 +26,16 @@ export const missingSettings = () => REQUIRED.filter(k => !E(k));
 /** Settings missing for the database work alone (kickoff times, hidden picks), which doesn't need Gmail. */
 export const missingDbSettings = () => DB_REQUIRED.filter(k => !E(k));
 
-// Overrides used only by tests: ESPN_BASE, PICKEM_AUTH_BASE, PICKEM_DB_NS, SMTP_HOST, SMTP_PORT, PICKEM_NOW
-const ESPN = () => E('ESPN_BASE') || ESPN_NFL;
-const CFB = () => E('ESPN_CFB_BASE') || 'https://site.api.espn.com/apis/site/v2/sports/football/college-football';
-const AUTH = () => E('PICKEM_AUTH_BASE') || 'https://identitytoolkit.googleapis.com';
-const now = () => E('PICKEM_NOW') ? Date.parse(E('PICKEM_NOW')) : Date.now();
+// Overrides used only by tests: ESPN_BASE, ESPN_CFB_BASE, PICKEM_AUTH_BASE, PICKEM_DB_NS, SMTP_HOST, SMTP_PORT, PICKEM_NOW.
+// They only take effect when they point at this machine (the emulator and fake servers the tests start), so one left
+// in Netlify's settings by mistake can never change what the live site talks to.
+const isLocal = v => /^(https?:\/\/)?(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(v);
+export const testOnly = k => isLocal(E(k)) ? E(k) : '';
+const ESPN = () => testOnly('ESPN_BASE') || ESPN_NFL;
+const CFB = () => testOnly('ESPN_CFB_BASE') || 'https://site.api.espn.com/apis/site/v2/sports/football/college-football';
+const AUTH = () => testOnly('PICKEM_AUTH_BASE') || 'https://identitytoolkit.googleapis.com';
+const testing = () => !!(testOnly('ESPN_BASE') || testOnly('PICKEM_AUTH_BASE') || testOnly('SMTP_HOST'));
+const now = () => E('PICKEM_NOW') && testing() ? Date.parse(E('PICKEM_NOW')) : Date.now();
 export const appUrl = () => E('APP_URL') || E('URL') || 'https://dak-nfl.netlify.app';
 
 // ---------------------------------------------------------------- Firebase
@@ -118,7 +123,7 @@ async function nearbyWeeks() {
 /** The Gmail connection. pool: reuse a few connections for many emails (close() it when done). */
 export function mailer({pool = false} = {}) {
   const many = pool ? {pool: true, maxConnections: 3} : {};
-  if (E('SMTP_HOST')) return nodemailer.createTransport({...many, host: E('SMTP_HOST'), port: +E('SMTP_PORT') || 25, secure: false, ignoreTLS: true});
+  if (testOnly('SMTP_HOST')) return nodemailer.createTransport({...many, host: testOnly('SMTP_HOST'), port: +E('SMTP_PORT') || 25, secure: false, ignoreTLS: true});
   return nodemailer.createTransport({...many, service: 'gmail', auth: {user: E('GMAIL_USER'), pass: E('GMAIL_APP_PASSWORD').replace(/\s+/g, '')}});
 }
 /** Runs fn for every item, a few at a time, so a run with many players finishes well inside Netlify's time limit. */

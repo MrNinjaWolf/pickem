@@ -22,4 +22,4 @@ export default async req => {
   catch (e) { return reply({error: /NO_SUCH_USER/.test(e.message) ? `There's no login named "${u}".` : 'Could not change the password: ' + e.message}, 500); }
 };
 
-export const config = {path: '/api/admin-password'};
+export const config = {path: '/api/admin-password', rateLimit: {windowLimit: 20, windowSize: 60, aggregateBy: ['ip', 'domain']}};

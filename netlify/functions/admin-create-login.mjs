@@ -21,4 +21,4 @@ export default async req => {
   return reply({ok: true});
 };
 
-export const config = {path: '/api/admin-create-login'};
+export const config = {path: '/api/admin-create-login', rateLimit: {windowLimit: 20, windowSize: 60, aggregateBy: ['ip', 'domain']}};

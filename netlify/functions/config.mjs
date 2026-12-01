@@ -19,4 +19,4 @@ export default async () => {
   }), {headers: {'content-type': 'application/json', 'cache-control': 'public, max-age=300'}});
 };
 
-export const config = {path: '/api/config'};
+export const config = {path: '/api/config', rateLimit: {windowLimit: 60, windowSize: 60, aggregateBy: ['ip', 'domain']}};

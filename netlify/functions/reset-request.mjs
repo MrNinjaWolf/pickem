@@ -41,4 +41,4 @@ export default async req => {
   return reply(DONE);
 };
 
-export const config = {path: '/api/reset-request'};
+export const config = {path: '/api/reset-request', rateLimit: {windowLimit: 6, windowSize: 60, aggregateBy: ['ip', 'domain']}};

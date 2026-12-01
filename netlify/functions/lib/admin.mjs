@@ -6,21 +6,23 @@
 //   FIREBASE_SERVICE_ACCOUNT  the whole JSON file from Firebase console > Project settings >
 //                             Service accounts > Generate new private key
 import crypto from 'node:crypto';
-import {DOMAIN} from './pickem.mjs';
+import {DOMAIN, testOnly} from './pickem.mjs';
 
 const E = k => (process.env[k] || '').trim();
-const AUTH = () => E('PICKEM_AUTH_BASE') || 'https://identitytoolkit.googleapis.com';
+const AUTH = () => testOnly('PICKEM_AUTH_BASE') || 'https://identitytoolkit.googleapis.com';
+// The emulator's stand-in for a Google access token, honoured only while the auth address is the local emulator
+const testToken = () => testOnly('PICKEM_AUTH_BASE') ? E('PICKEM_ADMIN_TEST_TOKEN') : '';
 
 function account() {
   try { return JSON.parse(E('FIREBASE_SERVICE_ACCOUNT')); } catch (e) { return null; }
 }
-export const adminReady = () => !!E('PICKEM_ADMIN_TEST_TOKEN') || !!(account() && account().private_key && account().client_email);
+export const adminReady = () => !!testToken() || !!(account() && account().private_key && account().client_email);
 const projectId = () => E('FIREBASE_PROJECT_ID') || (account() || {}).project_id || '';
 
 const b64url = s => Buffer.from(s).toString('base64url');
 let cached = {token: '', exp: 0};
 async function accessToken() {
-  if (E('PICKEM_ADMIN_TEST_TOKEN')) return E('PICKEM_ADMIN_TEST_TOKEN');          // tests against the Firebase emulator
+  if (testToken()) return testToken();                                             // tests against the Firebase emulator
   if (cached.token && Date.now() < cached.exp - 60000) return cached.token;
   const sa = account(), now = Math.floor(Date.now() / 1000);
   const head = b64url(JSON.stringify({alg: 'RS256', typ: 'JWT'}));

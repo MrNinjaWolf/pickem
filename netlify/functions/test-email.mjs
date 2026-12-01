@@ -29,4 +29,4 @@ export default async req => {
   }
 };
 
-export const config = {path: '/api/test-email'};
+export const config = {path: '/api/test-email', rateLimit: {windowLimit: 6, windowSize: 60, aggregateBy: ['ip', 'domain']}};
