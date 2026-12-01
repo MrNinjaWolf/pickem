@@ -41,4 +41,4 @@ export default async req => {
   return reply({ok: true, moved});
 };
 
-export const config = {path: '/api/admin-rename'};
+export const config = {path: '/api/admin-rename', rateLimit: {windowLimit: 20, windowSize: 60, aggregateBy: ['ip', 'domain']}};

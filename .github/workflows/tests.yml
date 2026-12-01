@@ -1,6 +1,7 @@
 # Runs the tests on every pull request and on main:
 # - unit tests (the shared Pick'Em logic, the CFP bracket, reminder timing): npm test
 # - the database security rules, against Firebase's database emulator: npm run test:rules
+# - known security problems in the packages the server uses: npm audit (high and critical only)
 name: Tests
 on:
   pull_request:
@@ -18,6 +19,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - run: npm audit --omit=dev --audit-level=high
 
   rules:
     runs-on: ubuntu-latest

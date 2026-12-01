@@ -6,12 +6,15 @@ A web app for weekly NFL picks, plus a College Football Playoff page. Netlify pu
 
 ## Where things are
 
-- `phone-app/index.html` (the page), `app.css` and `app.js` (the app, loaded as a module). There's no build step.
+- `phone-app/index.html` (the page and its icon set), `app.css` and `app.js` (the app, loaded as a module). There's no build step.
+  `fx.js` has the motion and feedback helpers, `fonts/` the self-hosted Archivo (with its license, `OFL.txt`), and
+  `404.html` the page for an address that doesn't exist.
 - `phone-app/pickem-core.js`: the logic the app and the server share, so they always agree (the weeks of a
   season, reading ESPN's games, standings and their ranking, which picks to show while picks are hidden).
 - `phone-app/cfp-core.js`: the College Football Playoff bracket, also shared with the server.
 - `netlify/functions/`: the server side (emails, notifications, admin tools, `/api/picks`, `/api/config`).
 - `database.rules.json`: the database's security rules. `tests/`: the tests (see Tests below).
+- `docs/redesign-plan.md`: the plan behind the current look, from seven videos on app polish.
 
 ## How access works
 
@@ -21,21 +24,21 @@ A web app for weekly NFL picks, plus a College Football Playoff page. Netlify pu
 - **Players:** a name on a league's list belongs to the login with the same name (capitals
   don't matter). Each person can only make picks for their own name, and the database rules
   enforce this.
-- **Administrator:** opens the **Admin** page by tapping their name at the top right, then **Admin**
-  (Profile | Admin). Administrators carry a mark on their Firebase login, which the database rules and the
+- **Administrator:** taps their picture at the top right for **Settings**; the administrator's pages are listed under
+  **League admin**, **League rules**, **Messages** and **Maintenance**. Administrators carry a mark on their Firebase login, which the database rules and the
   server check. The first administrator is `PICKEM_ADMIN` in Netlify (`dakota` unless set); installing the
-  database rules from the Admin page gives that login the mark. To add another administrator, set
+  database rules from Settings > Database rules gives that login the mark. To add another administrator, set
   `PICKEM_ADMIN` to their username, redeploy, and install the rules again (the earlier administrator keeps
   their mark).
 - The app reads the Firebase database URL and Web API key from Netlify (`PICKEM_DB_URL`,
   `PICKEM_API_KEY`, through `/api/config`), so the login screen only asks for a username and password.
 
-## iPhone Duo layout
+## Two columns: iPhone Duo, iPads and computers
 
-The iPhone Duo gets its own layout when it's unfolded (its 7.6" inner screen, about 626 x 890
+The iPhone Duo gets two columns when it's unfolded (its 7.6" inner screen, about 626 x 890
 points). Safari doesn't say which iPhone it is, so the app recognises the Duo by that screen size on
-an iPhone touch screen. Folded (the 5.4" cover screen), it uses the standard layout like every other
-phone, tablet and computer. On the Duo:
+an iPhone touch screen. Folded (the 5.4" cover screen), it uses one column like every other phone. Any screen
+1,024 points wide or more (an iPad in landscape, a computer) gets the same two columns. With two columns:
 
 - **Picks:** every game in a list on the left; the chosen game's matchup and stats on the right.
   Picking moves on to the next open game.
@@ -43,16 +46,23 @@ phone, tablet and computer. On the Duo:
 - **CFP bracket:** the whole bracket fits on screen without scrolling sideways.
 - **Profile and Admin:** settings in two columns.
 
-**Profile > Layout** can force the Duo or the standard layout, and shows the screen size the app
+**Settings > Layout** (on those screens) can force one or two columns, and shows the screen size the app
 sees (useful if a future model needs the numbers adjusted in `duoScreen()` in `phone-app/app.js`).
 
 ## On the phone
 
-- **Learning the game:** a new player sees a short **How to play** card on Picks (and one on the CFP bracket).
-  The **?** at the top opens **How it works** any time: picking, locks, how standings are ranked, week winners,
-  pick privacy, and the bracket's scoring and tiebreaker.
-- **Picks** has two views, switched at the top: **One at a time** (each game's teams, ESPN's win chance, and More
-  stats folded below) and **All games** (the week as a list, open games first). Picks opens on One at a time while
+- **Getting around:** a bar at the top (the Pick'Em mark, NFL | CFP, the week with ‹ ›, and your picture) and the
+  tabs at the bottom (Live, Picks, Scorecard, Standings; on the CFP page Live, Top 25, Bracket, Standings). The mark
+  goes back to this week's picks from anywhere. Your picture opens **Settings**.
+- **Learning the game:** the first time a player opens Picks, a welcome card shows their league and who's in it, with
+  one button, **Make your picks**. The first game then has a hint on what to tap; after the first pick, a one-line tip
+  says picks lock at kickoff (until it's put away); and a line on moving between games shows until the first swipe.
+  **How it works** (in Settings, and behind the ⓘ chips) covers picking, locks, how standings are ranked, week
+  winners, pick privacy, and the bracket's scoring and tiebreaker. The CFP bracket has its own first-time card.
+- **Picks** has two views, switched by the two icons beside the status line ("13 left · next locks Sun 12:00 PM"):
+  **One at a time** (each game's teams, ESPN's win chance, and More stats folded below) and **All games** (one compact
+  row per game, open games first: tap a team to pick it, or the time in the middle for the matchup and stats).
+  The teams in One at a time are on the first screen, even on the smallest iPhones. Picks opens on One at a time while
   there are games left to pick, and on All games once they're all picked; finishing your picks in One at a time
   switches to All games. A view chosen by hand holds until you leave Picks or change weeks. Tapping a team picks
   it; tapping the other team changes it (tapping your pick again doesn't clear it). **Matchup & stats** on each
@@ -70,8 +80,9 @@ sees (useful if a future model needs the numbers adjusted in `duoScreen()` in `p
 - Picks shows how many picks you have left and when the next one locks; the Picks tab and the Home Screen
   icon show the count too (the icon where the phone supports it). Looking at another week shows a **Back to
   this week** button. Kickoff times are in the phone's own time zone.
-- After a player's first picks, Picks offers reminders once (on iPhone Safari, it explains Add to Home Screen
-  first, which notifications need).
+- After a player's first picks, Picks asks for their email if their account has none (**Not now** asks again in 30
+  days; nothing asks for it before then, so a new player gets straight to picking), then offers reminders once (on
+  iPhone Safari, it explains Add to Home Screen first, which notifications need).
 - **Weeks:** tap the week's name for the whole season, or swipe sideways on the Scorecard or Picks > All games.
   (In One at a time, a sideways swipe moves between that week's games instead.)
 - **Scorecard:** one compact column per player, with the names pinned at the top while it scrolls. Your column comes
@@ -84,10 +95,17 @@ sees (useful if a future model needs the numbers adjusted in `duoScreen()` in `p
   up on everyone's phone as soon as it's made (with pick privacy on, it checks every 30 seconds instead).
 - Everything updates by itself; **pull down** at the top of a page to check again. A banner appears only when
   something's wrong (offline, or ESPN can't be reached), with **Try again**.
-- The header scrolls away to just the tabs. A player without an email can tap **Skip for now** (they're asked
-  again after 30 days, and can add one on their Profile page). The login screen has a **Show** button for the
-  password, and on Profile the password is asked for only when you change your email.
-- **Motion** (`phone-app/fx.js` has the helpers; the rest is CSS in `app.css`):
+- The login screen has a **Show** button for the password, and in Settings > Account the password is asked for only
+  when you change your email.
+- **Settings** is a list of rows, each opening its own page (with a ⓘ for what the page is for): Account,
+  Notifications, League (in more than one), Layout (two-column screens), How it works and Log out; then, for the
+  administrator, the Admin pages (see Admin tools). Every switch and choice saves itself as you change it, and says
+  so; a new league shows a short checklist (add players, your email, install the database rules).
+- **Feel** (`phone-app/fx.js` has the helpers; the rest is CSS in `app.css`). Everything you can tap shrinks a little
+  and springs back; things that move to a place use one spring. Scores and totals roll to their new numbers. A tap
+  you can feel (Android, and iPhone with Safari 18 or later) marks a pick, finishing the week's picks, pull to refresh
+  catching, and a result landing while you watch. Only the LIVE dot keeps moving; each page has one arrival moment.
+  Lists that scroll sideways fade at whichever edge has more.
   - Picking in One at a time: the chosen team springs up with a check and the other fades, then the next game
     slides in and the progress bar grows. The picks-left badge bounces as it counts down and turns into a ✓.
     In All games and Matchup & stats a short message shows the team's logo.
@@ -96,17 +114,17 @@ sees (useful if a future model needs the numbers adjusted in `duoScreen()` in `p
   - **Live:** the LIVE dot pulses, a football marks who has the ball (sliding over when it changes), and a game in
     the red zone glows. With nothing on, a countdown ticks to the next kickoff, with what's coming up and the
     latest results.
-  - **Standings:** numbers count up and the race lines draw in when you arrive, rows slide when the order
-    changes, the weekly bars grow and the trophies pop in.
+  - **Standings:** the race lines draw in when you arrive, and rows slide when the order changes.
   - **CFP bracket:** lines join each game to the next round, with your winners' path in gold; a pick slides
     the team into its next spot; round chips fill as you go and get a ✓.
-  - **Celebrations** (each one switched on or off in Admin): confetti when you finish the week's picks, a card
+  - **Celebrations** (each one switched on or off in Settings > Celebrations): confetti when you finish the week's picks, a card
     with confetti for winning the week or a perfect week (once, within a week of it ending), and a trophy card for
     your CFP national champion pick.
-  - Loading shows shimmering placeholders; sheets can be dragged down to close; the football turns as you pull
-    to refresh; tables that scroll sideways fade at the edge; a short opening screen shows while the app starts.
+  - Loading shows placeholders shaped like what's coming (a game row, a live card, a table row); sheets can be
+    dragged down to close; the football turns as you pull to refresh; a short opening screen shows while the app
+    starts.
   - Phones set to **Reduce Motion** get fades instead of movement, and no confetti.
-- **Bragging rights** (each one switched on or off in **Admin > Competition**; the rules are in `pickem-core.js`):
+- **Bragging rights** (each one switched on or off in **Settings > Competition**; the rules are in `pickem-core.js`):
   - 👑 beside the latest week's winner (Scorecard, Standings, Compare) until the next week is final, and 🏆 beside the
     defending champion all next season (from the season archive; once the Super Bowl is final, the new champion).
   - **Winner card:** for four days after a week ends, Picks opens with who won it for everyone: their score, the
@@ -127,9 +145,9 @@ sees (useful if a future model needs the numbers adjusted in `duoScreen()` in `p
     better or worse than the league's (players need two of the three weeks).
   - **Hall of Champions** on Standings: each saved season's champion, CFP bracket winner and most weeks won.
   - **The end of the season:** when the Super Bowl is final, the champion gets a trophy card with confetti and everyone
-    else a card saying who won and where they finished (Admin > Celebrations); the results email leads with the
+    else a card saying who won and where they finished (Settings > Celebrations); the results email leads with the
     champion. The season then saves itself to the archive (see Season archive).
-- **Team names:** when the league uses custom team names, a chip beside NFL/CFP (on the NFL page) shows which names
+- **Team names:** when the league uses custom team names, a chip on Picks (beside the view icons) shows which names
   you see; tap it to choose the league default, Regular names, or any of the league's profiles. The choice is kept
   on that phone. If the administrator makes everyone use one profile, the chip shows it with a lock.
 - **Logos and colors:** team logos are ESPN's versions made for dark backgrounds, resized by ESPN's image
@@ -140,14 +158,14 @@ sees (useful if a future model needs the numbers adjusted in `duoScreen()` in `p
 ## Database rules
 
 `database.rules.json` holds the database's security rules. After an update, install them from the
-app: **Admin > Database rules > Install** (it also says whether the installed rules are up to date).
+app: **Settings > Database rules > Install** (it also says whether the installed rules are up to date).
 This needs `FIREBASE_SERVICE_ACCOUNT` (see Password resets below). Install new rules after the new
 version of the app is live: a phone still running an older copy may show the red sync dot until the
 app is reopened.
 
 ## Things to know
 
-- Creating logins on the Admin page goes through the server (it needs `FIREBASE_SERVICE_ACCOUNT`).
+- Creating logins (Settings > Add a player) goes through the server (it needs `FIREBASE_SERVICE_ACCOUNT`).
   With that set up, switch off Firebase's public sign-up so nobody else can make accounts:
   Authentication > Settings > User actions > untick **Enable create (sign-up)**.
 - Picks lock at kickoff, in the app and in the database rules. The scheduled job saves each game's kickoff
@@ -159,7 +177,7 @@ app is reopened.
   before then keep their shared wins (`WEEK_TB_FROM` in `pickem-core.js`). The Scorecard's leader line shows the
   tiebreaker when it decides it, and the trophy case, weeks won, the week's celebration and the results email all
   use it.
-- **Standings** rank the way each league chooses (**Admin > Standings**), so players who join late aren't
+- **Standings** rank the way each league chooses (**Settings > Standings**), so players who join late aren't
   punished for the weeks they missed. The app, the results emails, the season archive and the CSV all use it:
   - **Pct since joining** (the default): correct picks ÷ the games played since the player's first week.
     Weeks before then don't count (they show — on Standings); a skipped game, or a forgotten week, counts as a
@@ -183,7 +201,15 @@ app is reopened.
 - In the offseason the app opens on last season's Super Bowl with an offseason note.
 - `phone-app/_headers` adds security headers to every page: the app can't be shown inside another
   site, and scripts and connections are limited to this site, Firebase and ESPN. If the app ever
-  needs a new outside address, add it to the `Content-Security-Policy` line there.
+  needs a new outside address, add it to the `Content-Security-Policy` line there. (Styles still allow inline
+  `style` attributes, because the app sets team colors that way.)
+- Every function at `/api/...` has a per-address rate limit (`rateLimit` in its `config`), and the settings the tests
+  use to point the server at fake services (`ESPN_BASE`, `PICKEM_AUTH_BASE`, `SMTP_HOST`, `PICKEM_NOW`,
+  `PICKEM_ADMIN_TEST_TOKEN`) only take effect when they point at the machine itself, so one left in Netlify by mistake
+  can't change the live site.
+- Link previews (a Pick'Em card when the link is pasted into a message) come from the Open Graph tags in
+  `index.html`, with `og.png`. They name `https://dak-nfl.netlify.app`: change them if the site moves to another
+  address.
 
 ## Reminder emails (one-time setup)
 
@@ -191,8 +217,9 @@ A scheduled Netlify function (`netlify/functions/pickem-mail.mjs`) runs every 15
 **results emails** once a week is final and **reminders** before kickoff to players still missing
 picks. The results email has your record, the week's winner, the weekly awards (when the league shows them) and the
 season standings; after the Super Bowl it leads with the season's champion. The results notification says your place
-too ("You went 9-5, 2nd this week. Jordan won with 11."). Each email goes to each person once. Players add their own email (they're asked for one at
-login), and the administrator can also set them on the Admin page.
+too ("You went 9-5, 2nd this week. Jordan won with 11."). Each email goes to each person once. Players add their own email (they're asked for one
+after their first picks, and can change it in Settings > Account), and the administrator can also set them in
+Settings > Player emails.
 
 1. **Gmail app password.** In the Google account you want to send from, turn on 2-Step Verification,
    then open *Security > App passwords*, create one named "Pick'Em", and copy the 16 letters.
@@ -209,7 +236,7 @@ login), and the administrator can also set them on the Admin page.
    | `GMAIL_APP_PASSWORD` | the app password from step 1 |
 
    Then redeploy (*Deploys > Trigger deploy*).
-4. **Test it.** On the Admin page, save your own email, then tap **Send a test email to me**.
+4. **Test it.** In Settings > Player emails, save your own email, then tap **Send a test email to me**.
 
 Scheduled functions only run on the live site, not on deploy previews. Netlify's *Logs > Functions*
 page shows each run.
@@ -217,9 +244,9 @@ page shows each run.
 ## Password resets (one-time setup)
 
 - **Forgot password?** on the login screen emails a one-hour reset link to the player's saved address.
-  The player always sees the same reply, but **Activity** on the Admin page (and the `reset-request`
+  The player always sees the same reply, but **Settings > Activity** (and the `reset-request`
   log under *Netlify > Logs > Functions*) says what happened.
-- On the Admin page, the key button next to a player lets the administrator set a new password for them.
+- In Settings > Players, **…** > **Set a new password** beside a player lets the administrator set one for them.
 
 Both need `FIREBASE_SERVICE_ACCOUNT`: in Firebase, *Project settings > Service accounts > Generate new
 private key*, then paste **all** of the downloaded file's text into a Netlify environment variable
@@ -228,16 +255,16 @@ project) and delete the download once it's in Netlify.
 
 ## Phone notifications
 
-Each player turns them on from their **Profile** page. On iPhone, notifications only work when Pick'Em
+Each player turns them on in **Settings > Notifications**. On iPhone, notifications only work when Pick'Em
 is opened from the Home Screen (Share > Add to Home Screen). The scheduled job sends them; its push
 keys are created automatically on the first run and stored under `/vapid`.
 
 ## Who gets what
 
-- **Admin > Emails & notifications** (`/settings/notify`) sets what goes out for everyone: pause
+- **Settings > Emails & notifications** (`/settings/notify`) sets what goes out for everyone: pause
   everything, results and reminders (email and/or notification, timing, up to four reminders), the
   "your pick won/lost" notification, the sender name and a note, and **Send a reminder now**.
-- **Profile > What you get** (`/prefs/<username>`) lets each player turn off any email or
+- **Settings > Notifications** (`/prefs/<username>`) lets each player turn off any email or
   notification for themselves (NFL results, reminders, game results, CFP bracket). Anything a player
   hasn't turned off is on.
 
@@ -263,25 +290,27 @@ same logins and player list as the Pick'Em database. Its tabs:
   lock at the first kickoff (in the database rules too) and stay hidden from other players until then.
 - **Standings:** points, then most points still possible, then the closest tiebreaker.
 
-**Admin > College Football Playoff** turns the page on or off, picks the scoring (classic doubling
+**Settings > College Football Playoff** turns the page on or off, picks the scoring (classic doubling
 1/2/4/8, flat, gentle ramp 1/2/3/5, upset bonus, or seed multiplier), and shows who has finished.
 The bracket logic is in `phone-app/cfp-core.js`, shared by the app and the email job.
 
 ## Admin tools
 
 - **Leagues** (the app calls each database a league): create a new one (you're added to it) and switch between
-  them on your Profile page.
+  them in Settings > League.
 - **Add a player:** one form creates their login (with an easy starting password, or type your own), gives it
   access to the league and adds them to the players. **Copy login details** then copies a ready message with
   the link, username, password and the iPhone Home Screen steps, to paste into a text or email. Someone who
   already has a login (in another league) keeps their password.
-- **Players:** remove, rename (✎, moves all their picks and brackets), and reset a password (🔑).
-  - 🏈 **makes or changes a player's picks** for the week shown on Picks (for someone who sent you their picks). Each
+- **Players:** the **…** beside a name has everything for that player:
+  - **Make or change their picks** for the week shown on Picks (for someone who sent you their picks). Each
     game locks at kickoff, as it does for the player (the database rules check it), and every change is listed under
     Activity.
-  - ⏸ **sets a player aside** (inactive): they're left off the Scorecard (except in weeks they picked) and Standings,
-    get no reminders, results or game notifications, and can't pick until ▶ brings them back. Their picks are kept, so
-    past weeks keep the winners they had. Stored in `settings/inactive`; needs the latest database rules.
+  - **Set aside** (inactive): they're left off the Scorecard (except in weeks they picked) and Standings,
+    get no reminders, results or game notifications, and can't pick until **Bring back**. Their picks are kept, so
+    past weeks keep the winners they had (and the message at the bottom has **Undo**). Stored in `settings/inactive`;
+    needs the latest database rules.
+  - **Set a new password**, **Rename** (moves all their picks and brackets) and **Remove from the league**.
 - **Pick privacy** (each database): off by default, so everyone sees all picks as soon as they're made. Turned on,
   each player's picks stay hidden from the others until that game kicks off (the Scorecard shows 🔒 for a game
   someone has picked). The database rules then refuse to send other players' picks, and the app gets them
@@ -322,7 +351,14 @@ The bracket logic is in `phone-app/cfp-core.js`, shared by the app and the email
 ## Tests
 
 - `npm test`: unit tests for the shared logic (standings, weeks, hidden picks), the CFP bracket and the reminder
-  timing. Needs only Node (`npm ci` first).
+  timing. Needs only Node (`npm ci` first). On GitHub, `npm audit` runs with them (high and critical problems in the
+  server's packages fail it), and Dependabot proposes package updates.
+- `npm run shots`: screenshots of every page against a made-up league with real ESPN games (iPhone 13 size; add
+  `-- --all` for iPhone SE, Pro Max and a computer, `-- --reduce` for Reduce Motion, `-- --big` for larger text,
+  `-- --settings` for every Settings page, `-- --slow` for the loading placeholders). It also checks that no page is
+  wider than the screen, that a player named like an HTML tag stays text, that picks and settings save, and that the
+  browser console stays clean. Needs Playwright (`npm install --no-save playwright && npx playwright install chromium`);
+  the pictures go in `tests/visual/out/`.
 - `npm run test:rules`: the database rules, against Firebase's database emulator (needs Java, and
   `firebase-tools`, `@firebase/rules-unit-testing` and `firebase` installed with `npm install --no-save`).
 - Both run on GitHub for every pull request and for `main` (`.github/workflows/tests.yml`).

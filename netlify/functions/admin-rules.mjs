@@ -32,4 +32,4 @@ export default async req => {
   }
 };
 
-export const config = {path: '/api/admin-rules'};
+export const config = {path: '/api/admin-rules', rateLimit: {windowLimit: 20, windowSize: 60, aggregateBy: ['ip', 'domain']}};

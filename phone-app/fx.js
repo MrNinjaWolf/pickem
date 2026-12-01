@@ -1,8 +1,13 @@
-// Small motion helpers for the app (app.js): confetti, numbers that count up, rows that slide to their new
-// places, and restarting a CSS animation. No libraries. Anything that moves checks reduced() first: with the
-// phone's Reduce Motion setting on, numbers and rows just change, and there's no confetti.
+// Small motion and feedback helpers for the app (app.js): confetti, numbers that roll when they change, rows that
+// slide to their new places, a quick blur when one thing swaps for another, a haptic tap, and restarting a CSS
+// animation. No libraries. Anything that moves checks reduced() first: with the phone's Reduce Motion setting on,
+// numbers and rows just change, and there's no confetti.
 
 export const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** The app's spring (the same curve as --spring in app.css), for animations started from here. */
+const SPRING = typeof CSS !== 'undefined' && CSS.supports && CSS.supports('transition-timing-function', 'linear(0, 1)')
+  ? 'linear(0, 0.029, 0.102, 0.203, 0.319, 0.44, 0.557, 0.665, 0.761, 0.843, 0.911, 0.964, 1.005, 1.034, 1.053, 1.063, 1.068, 1.067, 1.063, 1.057, 1.049, 1.041, 1.033, 1.025, 1.018, 1.013, 1.008, 1.004, 1)'
+  : 'cubic-bezier(.34,1.4,.64,1)';
 
 /** Plays a CSS animation again on an element (removing and re-adding its class). The class comes off when the
  *  element's own animation ends; on a container whose children animate (staggered), it stays until next time. */
@@ -77,6 +82,70 @@ export function countUp(els, {dur = 700, from = null} = {}) {
 }
 
 /**
+ * A small tap you can feel, for the moments that matter (a pick, finishing the week's picks, pull to refresh, a
+ * result landing). Android: the vibration motor. iPhone (Safari 18 and later): toggling a hidden switch control
+ * plays the system's haptic tick, but only during a tap. Elsewhere it does nothing.
+ */
+let tick = null;
+export function haptic(kind = 'tap') {
+  try {
+    if (typeof navigator.vibrate === 'function') { navigator.vibrate(kind === 'success' ? [10, 70, 16] : kind === 'error' ? [24, 50, 24] : 8); return; }
+    if (!/iPhone|iPad/.test(navigator.userAgent)) return;
+    if (!tick) {
+      tick = document.createElement('label');
+      tick.className = 'sr'; tick.setAttribute('aria-hidden', 'true');
+      const i = document.createElement('input');
+      i.type = 'checkbox'; i.setAttribute('switch', ''); i.tabIndex = -1;
+      tick.append(i); document.body.append(tick);
+    }
+    tick.click();
+  } catch (e) { /* no haptics here */ }
+}
+
+/**
+ * Numbers that roll when they change: every element with data-roll="key" is compared with what it showed last
+ * time under that key, and the digits that changed slide up (or down, for a smaller number). The first time a key
+ * is seen, and with Reduce Motion, the number just shows.
+ */
+const shown = new Map();
+const escTxt = s => String(s).replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[c]));
+export function rollAll(root) {
+  if (!root) return;
+  root.querySelectorAll('[data-roll]').forEach(el => {
+    const k = el.dataset.roll, now = el.textContent, was = shown.get(k);
+    shown.set(k, now);
+    if (was !== undefined && was !== now) rollFrom(el, was, now);
+  });
+}
+/** Rolls one element's text from what it was to what it is now. */
+export function rollTo(el, now) {
+  if (!el) return;
+  const was = el.dataset.was !== undefined ? el.dataset.was : el.textContent;
+  el.dataset.was = now;
+  if (was === now) { if (el.textContent !== now) el.textContent = now; return; }
+  el.textContent = now;
+  rollFrom(el, was, now);
+}
+function rollFrom(el, was, now) {
+  if (reduced()) return;
+  const a = parseFloat(was), b = parseFloat(now), down = !isNaN(a) && !isNaN(b) && b < a;
+  const col = (x, y) => `<span class="rd${down ? ' dn' : ''}">` + (down ? `<span>${escTxt(y)}</span><span>${escTxt(x)}</span>` : `<span>${escTxt(x)}</span><span>${escTxt(y)}</span>`) + '</span>';
+  el.innerHTML = was.length !== now.length ? col(was, now)
+    : [...now].map((c, i) => c === was[i] ? escTxt(c) : col(was[i], c)).join('');
+  clearTimeout(el.rollH);
+  el.rollH = setTimeout(() => { if (el.querySelector('.rd')) el.textContent = now; }, 700);
+}
+
+/** Swaps what's in an element (a label for a check, say) with a quick blur out and in. */
+export function swapIn(el, html) {
+  if (!el) return;
+  if (reduced()) { el.innerHTML = html; return; }
+  el.classList.remove('swapped'); el.classList.add('swapping');
+  clearTimeout(el.swapH);
+  el.swapH = setTimeout(() => { el.innerHTML = html; el.classList.remove('swapping'); void el.offsetWidth; el.classList.add('swapped'); }, 140);
+}
+
+/**
  * Slides rows to their new places after the list is rebuilt: remembers where each keyed row was
  * (data-key, or the key function), runs update(), then animates each row from its old place to its new one.
  */
@@ -91,6 +160,6 @@ export function flip(container, selector, update, keyOf = el => el.dataset.key) 
     if (was === undefined) return;
     const dy = was - el.getBoundingClientRect().top;
     if (Math.abs(dy) < 2) return;
-    el.animate([{transform: `translateY(${dy}px)`}, {transform: 'none'}], {duration: 520, easing: 'cubic-bezier(.2,.8,.2,1)'});
+    el.animate([{transform: `translateY(${dy}px)`}, {transform: 'none'}], {duration: 560, easing: SPRING});
   });
 }

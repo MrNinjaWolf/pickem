@@ -31,4 +31,4 @@ export default async req => {
   }
 };
 
-export const config = {path: '/api/picks'};
+export const config = {path: '/api/picks', rateLimit: {windowLimit: 120, windowSize: 60, aggregateBy: ['ip', 'domain']}};

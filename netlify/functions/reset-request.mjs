@@ -28,7 +28,7 @@ export default async req => {
   try {
     await send(mailer(), email, "Reset your Pick'Em password", 'Reset your password', [
       `Someone asked to reset the password for <b>${u}</b>. If that was you, use the button below within an hour.`,
-      `<a href="${link}" style="color:#ffc53d">Choose a new password</a>`,
+      `<a href="${link}" style="color:#f1f5fc;font-weight:700">Choose a new password</a>`,
       "If you didn't ask for this, you can ignore this email. Your password won't change."],
       {fromName: readSettings(await q('GET', '/settings/notify').catch(() => null)).fromName});
   } catch (e) {
@@ -41,4 +41,4 @@ export default async req => {
   return reply(DONE);
 };
 
-export const config = {path: '/api/reset-request'};
+export const config = {path: '/api/reset-request', rateLimit: {windowLimit: 6, windowSize: 60, aggregateBy: ['ip', 'domain']}};
