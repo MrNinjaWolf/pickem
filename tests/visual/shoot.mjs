@@ -75,8 +75,10 @@ const jwt = b64({alg: 'none'}) + '.' + b64({admin: true, email: 'dakota@pickem.a
 const settings = {};
 const reply = (route, body) => route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify(body)});
 
+const writes = [];                                          // what the app saved: "PUT /settings/notify", ...
 async function fake(route) {
   const req = route.request(), u = new URL(req.url());
+  if (u.hostname.endsWith('firebaseio.com') && req.method() !== 'GET') writes.push(`${req.method()} ${decodeURIComponent(u.pathname.replace(/\.json$/, ''))}`);
   if (u.origin === BASE && u.pathname === '/api/config') return reply(route, {databaseUrl: DB, apiKey: 'demo', vapidPublicKey: '', admin: 'dakota'});
   if (u.origin === BASE && u.pathname.startsWith('/api/')) return reply(route, {});
   if (u.hostname === 'identitytoolkit.googleapis.com') return reply(route, {idToken: jwt, refreshToken: 'r', expiresIn: '3600'});
@@ -118,7 +120,9 @@ for (const [size, device] of SIZES) {
     if (r.xss) problems.push(`[${size}] ${name}: a player's name was read as HTML`);
     if (want(name)) await page.screenshot({path: path.join(OUT, `${size}-${name}.png`), fullPage: full});
   }
-  const tap = async sel => { const l = page.locator(sel).first(); if (await l.isVisible().catch(() => false)) await l.click(); };
+  const tap = async sel => { const l = page.locator(sel).first(); if (await l.isVisible().catch(() => false)) { await l.click(); return true; } return false; };
+  const expect = (ok, what) => { if (!ok) problems.push(`[${size}] ${what}`); };
+  const saved = re => writes.some(w => re.test(w));
 
   await page.goto(BASE + '/');
   await page.waitForSelector('#lguser', {state: 'visible'});
@@ -126,13 +130,33 @@ for (const [size, device] of SIZES) {
   await page.fill('#lguser', 'dakota'); await page.fill('#lgpass', 'password'); await page.click('#lgbtn');
   await page.waitForSelector('#app:not(.hide)', {timeout: 20000});
   await page.waitForTimeout(3500);
+  await check('02-welcome');
+  await tap('[data-howto]'); await page.waitForTimeout(1200);
   await check('02-picks');
   await check('02-picks-full', {full: true});
   await tap('#wknext'); await page.waitForTimeout(2500);
   await check('03-picks-next');
   await check('03-picks-next-full', {full: true});
+  // a pick in One at a time: it's saved, and the next game comes up
+  const before = await page.locator('.wzhead.wznav b').first().textContent().catch(() => '');
+  expect(await tap('.wzteams .wzteam'), 'One at a time: no team to pick');
+  await page.waitForTimeout(1400);
+  expect(saved(/^PUT \/leagues\/.+\/picks\//), 'One at a time: the pick was not saved');
+  const after = await page.locator('.wzhead.wznav b').first().textContent().catch(() => '');
+  expect(before !== after || /all set/i.test(await page.locator('#allset').textContent()), `One at a time: still on ${before} after picking`);
+  await check('03-picked');
   await tap('[data-view=all]');
   await check('04-picks-all-full', {full: true});
+  // a pick in All games, then a game's matchup from the middle of its row
+  const n0 = writes.length;
+  await page.locator('#games .card .team:not(.sel)').first().click().catch(() => {});
+  await page.waitForTimeout(600);
+  expect(writes.length > n0, 'All games: tapping a team did not save a pick');
+  expect(await tap('#games button.mid'), 'All games: no matchup button');
+  await page.waitForTimeout(800);
+  expect(await page.locator('#sheet:not(.hide)').count() === 1, 'All games: the matchup sheet did not open');
+  await check('04-matchup');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(500);
   await tap('#wkprev'); await page.waitForTimeout(1500);
   await tap('#t-score'); await check('05-scorecard');
   await tap('#t-stand'); await page.waitForTimeout(4000); await check('06-standings'); await check('06-standings-full', {full: true});
@@ -141,9 +165,23 @@ for (const [size, device] of SIZES) {
   await tap('#wkmid'); await check('08-weeks-sheet');
   await page.keyboard.press('Escape'); await page.waitForTimeout(500);
   await tap('#acctbtn'); await check('09-profile'); await check('09-profile-full', {full: true});
-  await tap('[data-ptab=admin]'); await check('10-admin'); await check('10-admin-full', {full: true});
+  await tap('[data-open=account]'); await check('09-account');
+  await tap('[data-setback]'); await page.waitForTimeout(400);
+  await tap('[data-open=players]'); await check('10-admin-players');
+  await tap('[data-pmenu]'); await check('10-admin-player-menu');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(400);
+  await tap('[data-setback]'); await page.waitForTimeout(400);
+  await tap('[data-open=sending]'); await check('10-admin-sending-full', {full: true});
+  await page.locator('#ns-gamePush').evaluate(i => { i.click(); });
+  await page.waitForTimeout(1200);
+  expect(saved(/^PUT \/settings\/notify$/), 'Emails & notifications: a change did not save itself');
+  await tap('[data-setback]'); await page.waitForTimeout(400);
+  await tap('[data-open=ranking]'); await check('10-admin-ranking');
   await tap('#m-cfp'); await page.waitForTimeout(3000); await check('11-cfp');
   await tap('#c-br'); await page.waitForTimeout(2000); await check('12-cfp-bracket');
+  // the mark: back to this week's picks from anywhere
+  await tap('#brandbtn'); await page.waitForTimeout(1200);
+  expect(await page.locator('#picks:not(.hide)').count() === 1 && await page.locator('#m-nfl.on').count() === 1, 'The mark did not go back to Picks');
   await page.goto(BASE + '/no-such-page'); await check('13-404');
   await ctx.close();
 }

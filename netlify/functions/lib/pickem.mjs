@@ -135,14 +135,17 @@ async function each(list, fn, limit = 4) {
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const et = t => new Date(t).toLocaleString('en-US', {timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) + ' ET';
 export function page(title, lines) {
-  const html = `<!doctype html><html><body style="margin:0;background:#0a1630;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#f3f6fb">
+  // The app's look: the mark and wordmark (no emoji), the dark page, a near-white button that reads at any size.
+  const html = `<!doctype html><html><body style="margin:0;background:#060d1a;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#f1f5fc">
 <div style="max-width:520px;margin:0 auto;padding:28px 20px">
-<div style="font-size:22px;font-weight:800;margin-bottom:18px">&#127944; Pick<span style="color:#ffc53d">'Em</span></div>
-<div style="background:#13213f;border:1px solid #24345a;border-radius:18px;padding:22px">
-<h1 style="margin:0 0 12px;font-size:20px">${esc(title)}</h1>
-${lines.map(l => `<p style="margin:0 0 10px;font-size:15px;line-height:1.5;color:#c9d4e6">${l}</p>`).join('\n')}
-<p style="margin:18px 0 0"><a href="${esc(appUrl())}" style="display:inline-block;background:#ef4444;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:12px">Open Pick'Em</a></p>
-</div><p style="font-size:12px;color:#8a9bb8;margin-top:16px">You get these because the Pick'Em administrator added your email.</p></div></body></html>`;
+<table role="presentation" cellpadding="0" cellspacing="0" style="margin-bottom:18px"><tr>
+<td style="width:32px;height:32px;background:#e23532;border-radius:9px;text-align:center;vertical-align:middle"><img src="${esc(appUrl())}/icon-180.png" width="32" height="32" alt="" style="display:block;border-radius:9px"></td>
+<td style="padding-left:10px;font-size:22px;font-weight:800;letter-spacing:-0.02em">Pick'Em</td></tr></table>
+<div style="background:#0f1726;border-radius:20px;padding:22px">
+<h1 style="margin:0 0 12px;font-size:20px;color:#f1f5fc">${esc(title)}</h1>
+${lines.map(l => `<p style="margin:0 0 10px;font-size:15px;line-height:1.5;color:#c8d0dd">${l}</p>`).join('\n')}
+<p style="margin:18px 0 0"><a href="${esc(appUrl())}" style="display:inline-block;background:#f1f5fc;color:#060d1a;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:14px">Open Pick'Em</a></p>
+</div><p style="font-size:12px;color:#a7b2c5;margin-top:16px">You get these because the Pick'Em administrator added your email.</p></div></body></html>`;
   const text = `${title}\n\n${lines.map(l => l.replace(/<[^>]+>/g, '').replace(/&#39;/g, "'").replace(/&amp;/g, '&')).join('\n')}\n\n${appUrl()}`;
   return {html, text};
 }
@@ -573,7 +576,7 @@ async function runCfp({q, d, people, phones, keys, opts, transport, log, t, was,
     const n = await pushTo(q, keys, ph.user, ph.subs, {...msg, url}, log);
     if (n) { await mark(key, kind, ph.user); count += n; }
   };
-  const button = `<a href="${url}" style="color:#ffc53d">Fill out your bracket</a>`;
+  const button = `<a href="${url}" style="color:#f1f5fc;font-weight:700">Fill out your bracket</a>`;
 
   // ---- the bracket is set
   if (t < br.lock) {

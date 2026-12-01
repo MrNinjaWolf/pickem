@@ -7,133 +7,189 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Pick'Em">
-<meta name="theme-color" content="#0B1F3A">
+<meta name="theme-color" content="#060d1a">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="Weekly NFL picks for your league: pick every game, follow the Scorecard live, and climb the season standings. Plus a College Football Playoff bracket.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Pick'Em">
+<meta property="og:title" content="Pick'Em: NFL picks for your league">
+<meta property="og:description" content="Pick every game, follow the Scorecard live, and climb the standings.">
+<meta property="og:image" content="https://dak-nfl.netlify.app/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="icon-180.png" type="image/png" sizes="180x180">
 <link rel="apple-touch-icon" href="icon-180.png">
-<link rel="icon" href="icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
-<title>NFL Pick'Em</title>
+<link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<title>Pick'Em</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<div id="splash" class="splash" aria-hidden="true"><span class="sball">&#127944;</span><span class="sname">Pick<b>'Em</b></span></div>
+<!-- Icons: one set, drawn on a 24px grid, stroked in the text color (stroke width follows the text beside it) -->
+<svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-live" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.4"/><path d="M8 8a5.7 5.7 0 0 0 0 8M16 8a5.7 5.7 0 0 1 0 8M5.1 5.1a9.8 9.8 0 0 0 0 13.8M18.9 5.1a9.8 9.8 0 0 1 0 13.8"/></symbol>
+  <symbol id="i-picks" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="4.5"/><path d="m8 12.4 2.8 2.8L16.3 9.2"/></symbol>
+  <symbol id="i-score" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3.5"/><path d="M3.5 9.5h17M9.5 9.5v10M15 9.5v10"/></symbol>
+  <symbol id="i-stand" viewBox="0 0 24 24"><path d="M9 20v-9.5h6V20M3.5 20v-5.5H9M15 20v-7.5h5.5V20M2.5 20h19M12 4.2l.9 1.8 2 .3-1.45 1.4.35 2L12 8.8l-1.8.9.35-2L9.1 6.3l2-.3z"/></symbol>
+  <symbol id="i-top" viewBox="0 0 24 24"><path d="M10.5 6.5h10M10.5 12h10M10.5 17.5h10M4.2 5.3 5.6 4.5v4.2M3.9 11.4c.3-.7 2.5-.9 2.5.4 0 1-2.5 1.5-2.5 2.6h2.7M4 16.3c.4-.6 2.4-.7 2.4.4 0 .7-.7.9-1.2.9.6 0 1.4.2 1.4 1 0 1.2-2.2 1.1-2.7.4"/></symbol>
+  <symbol id="i-bracket" viewBox="0 0 24 24"><path d="M3 4.5h5v6H3M3 13.5h5v6H3M8 7.5h3v9H8M11 12h4M15 8.5h6v7h-6z"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.5 2.5 0 0 1 4.8 1c0 1.7-2.4 2-2.4 3.7"/><path d="M12 17.3v.1"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.7v.1"/></symbol>
+  <symbol id="i-chev-l" viewBox="0 0 24 24"><path d="m14.5 5.5-6.5 6.5 6.5 6.5"/></symbol>
+  <symbol id="i-chev-r" viewBox="0 0 24 24"><path d="m9.5 5.5 6.5 6.5-6.5 6.5"/></symbol>
+  <symbol id="i-chev-d" viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4.5 19.5 5.4 15 15.6 4.8a2.1 2.1 0 0 1 3 3L8.4 18l-3.9 1.5zM13.6 6.8l3 3"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15.5" r="4"/><path d="m10.9 12.6 8.6-8.6M16.5 7l2.5 2.5M14.3 9.2l2 2"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8.5 5.5v13M15.5 5.5v13"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M10 7V4.5h4V7M6.5 7l.9 12.2a1.5 1.5 0 0 0 1.5 1.3h6.2a1.5 1.5 0 0 0 1.5-1.3L17.5 7"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.5h4"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M5.5 12h.1M12 12h.1M18.5 12h.1"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="9" r="3.5"/><path d="M2.5 19.5a6.5 6.5 0 0 1 13 0M15.5 5.7a3.5 3.5 0 0 1 0 6.6M18 14a6.5 6.5 0 0 1 3.5 5.5"/></symbol>
+  <symbol id="i-userplus" viewBox="0 0 24 24"><circle cx="10" cy="8.5" r="3.8"/><path d="M3 20a7 7 0 0 1 12.5-4.3M18.5 13.5v6M15.5 16.5h6"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="m4.5 7.5 7.5 5.5 7.5-5.5"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.5 19 6v5.5c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6z"/><path d="m9 12 2.2 2.2L15.5 10"/></symbol>
+  <symbol id="i-archive" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="4.5" rx="1.5"/><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9M10 13h4"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
+  <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M8 4.5h8v5a4 4 0 0 1-8 0zM8 6.5H5v1a3 3 0 0 0 3 3M16 6.5h3v1a3 3 0 0 1-3 3M12 13.5v3M8.5 20h7M10 20l.4-3.5h3.2L14 20"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3.5v3.5M12 17v3.5M3.5 12H7M17 12h3.5M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18"/></symbol>
+  <symbol id="i-eyeoff" viewBox="0 0 24 24"><path d="M3.5 12s3-6 8.5-6c1.6 0 3 .5 4.2 1.2M20.5 12s-3 6-8.5 6c-1.6 0-3-.5-4.2-1.2M10 12a2 2 0 0 0 2 2M4.5 19.5l15-15"/></symbol>
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 7V5h14v2M12 5v14M9 19h6"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 4 8.5 4.5L12 13 3.5 8.5z"/><path d="m3.5 12.5 8.5 4.5 8.5-4.5M3.5 16.5 12 21l8.5-4.5"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6.5h11M9 12h11M9 17.5h11M4.5 6.5h.1M4.5 12h.1M4.5 17.5h.1"/></symbol>
+  <symbol id="i-logout" viewBox="0 0 24 24"><path d="M14 4.5h3.5A1.5 1.5 0 0 1 19 6v12a1.5 1.5 0 0 1-1.5 1.5H14M10 8l-4 4 4 4M6 12h9"/></symbol>
+  <symbol id="i-duo" viewBox="0 0 24 24"><rect x="3" y="5" width="8" height="14" rx="2"/><rect x="13" y="5" width="8" height="14" rx="2"/></symbol>
+  <symbol id="i-card" viewBox="0 0 24 24"><rect x="5" y="3.5" width="14" height="17" rx="3"/><path d="M9 9h6M9 13h6"/></symbol>
+  <symbol id="i-rows" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="6.5" rx="2"/><rect x="3.5" y="13.5" width="17" height="6.5" rx="2"/></symbol>
+  <symbol id="i-ball" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="5.4" transform="rotate(-45 12 12)"/><path d="m9.3 14.7 5.4-5.4M9.7 12.3l2 2M11 11l2 2M12.3 9.7l2 2"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
+</svg>
+
+<div id="splash" class="splash" aria-hidden="true">
+  <svg class="mark big" viewBox="0 0 32 32"><rect width="32" height="32" rx="9"/><g><ellipse cx="16" cy="16" rx="11" ry="6.6" transform="rotate(-45 16 16)"/><path d="m12.4 19.6 7.2-7.2M12.9 16.6l2.5 2.5M14.6 14.9l2.5 2.5M16.3 13.2l2.5 2.5"/></g></svg>
+  <span class="word">Pick'Em</span>
+</div>
+
 <header class="top">
-  <div class="toprow">
-    <div class="brand"><span class="ball">&#127944;</span><span id="brandtxt">Pick<b>'Em</b></span>
-      <div class="lsw hide" id="lsw" role="tablist" aria-label="League"><button id="m-nfl" class="on" type="button" role="tab" aria-selected="true">NFL</button><button id="m-cfp" type="button" role="tab" aria-selected="false">CFP</button></div>
-      <button id="namesbtn" class="nchip hide" type="button" aria-haspopup="dialog"></button></div>
-    <div class="hr hide" id="hdrright">
-      <button id="helpbtn" class="helpbtn" type="button" aria-label="How it works" aria-haspopup="dialog">?</button>
-      <button id="acctbtn" class="me" type="button" aria-label="Your profile">
-        <span class="av" id="meav"></span><span id="mename"></span>
+  <div class="bar">
+    <div class="brandside">
+      <button type="button" class="brand" id="brandbtn" aria-label="Pick'Em: this week's picks">
+        <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9"/><g><ellipse cx="16" cy="16" rx="11" ry="6.6" transform="rotate(-45 16 16)"/><path d="m12.4 19.6 7.2-7.2M12.9 16.6l2.5 2.5M14.6 14.9l2.5 2.5M16.3 13.2l2.5 2.5"/></g></svg>
+        <span class="word" id="brandtxt">Pick'Em</span>
       </button>
+      <div class="lsw hide" id="lsw" role="tablist" aria-label="League"><button id="m-nfl" class="on" type="button" role="tab" aria-selected="true">NFL</button><button id="m-cfp" type="button" role="tab" aria-selected="false">CFP</button></div>
     </div>
-  </div>
-  <div id="appnav" class="hide">
-    <div class="weeknav" id="weeknav">
-      <button id="wkprev" class="iconbtn" type="button" aria-label="Previous week">&#8249;</button>
-      <button type="button" class="wkmid" id="wkmid" aria-label="Choose a week" aria-haspopup="dialog"><span id="wklabel"></span><span id="wkdates"></span></button>
-      <button id="wknext" class="iconbtn" type="button" aria-label="Next week">&#8250;</button>
+    <div class="barmid">
+      <div class="weeknav hide" id="weeknav">
+        <button id="wkprev" class="iconbtn" type="button" aria-label="Previous week"><svg class="ic"><use href="#i-chev-l"/></svg></button>
+        <button type="button" class="wkmid" id="wkmid" aria-label="Choose a week" aria-haspopup="dialog"><span id="wklabel"></span><span id="wkdates"></span></button>
+        <button id="wknext" class="iconbtn" type="button" aria-label="Next week"><svg class="ic"><use href="#i-chev-r"/></svg></button>
+      </div>
+      <div class="bartitle hide" id="bartitle"></div>
     </div>
-    <div class="tabs" id="tabs" role="tablist">
-      <span class="tabind" id="tabind"></span>
-      <button id="t-live" type="button" role="tab" aria-selected="false">Live</button>
-      <button id="t-picks" class="on" type="button" role="tab" aria-selected="true">Picks<span class="cnt hide" id="pickcnt" aria-hidden="true"></span></button>
-      <button id="t-score" type="button" role="tab" aria-selected="false">Scorecard</button>
-      <button id="t-stand" type="button" role="tab" aria-selected="false">Standings</button>
-    </div>
-    <div class="tabs hide" id="cfptabs" role="tablist" style="--n:4">
-      <span class="tabind" id="cfpind"></span>
-      <button id="c-live" type="button" role="tab" aria-selected="false">Live</button>
-      <button id="c-top" class="on" type="button" role="tab" aria-selected="true">Top 25</button>
-      <button id="c-br" type="button" role="tab" aria-selected="false">Bracket</button>
-      <button id="c-lb" type="button" role="tab" aria-selected="false">Standings</button>
+    <div class="hr hide" id="hdrright">
+      <button id="acctbtn" class="me" type="button" aria-label="Settings and your profile"><span class="av" id="meav"></span><span class="sr" id="mename"></span></button>
     </div>
   </div>
 </header>
 
 <section id="login" class="login hide">
   <div class="cardbox">
-    <h2>Log in to Pick'Em</h2>
-    <p>Use the username and password your league's administrator gave you.</p>
+    <h1>Log in</h1>
+    <p>Use the login your league's administrator sent you.</p>
     <label for="lguser">Username</label>
     <input id="lguser" type="text" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="next">
     <label for="lgpass">Password</label>
     <div class="pwwrap"><input id="lgpass" type="password" autocomplete="current-password" enterkeyhint="go"><button type="button" class="pwshow" data-show="lgpass" aria-label="Show password" aria-pressed="false">Show</button></div>
-    <div class="err" id="loginerr"></div>
+    <div class="err" id="loginerr" role="alert"></div>
     <button class="btn" id="lgbtn" type="button">Log in</button>
-    <div style="text-align:center;margin-top:12px"><button class="linkbtn" id="forgotbtn" type="button">Forgot password?</button></div>
-    <div id="forgot" class="hide pfform" style="margin-top:6px;padding-top:12px;border-top:1px solid var(--line)">
-      <p style="margin:0">Enter your username and we'll email a reset link to the address on your account.</p>
+    <div class="center"><button class="linkbtn" id="forgotbtn" type="button">Forgot password?</button></div>
+    <div id="forgot" class="hide pfform forgot">
+      <p>Enter your username and we'll email a reset link to the address on your account.</p>
       <div class="addrow"><input id="fguser" type="text" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Username" placeholder="Username"><button class="btn" id="fgbtn" type="button">Send link</button></div>
-      <div class="err" id="fgmsg"></div>
+      <div class="err" id="fgmsg" role="status"></div>
     </div>
   </div>
 </section>
 
 <section id="resetpw" class="login hide">
   <div class="cardbox pfform">
-    <h2>Choose a new password</h2>
-    <p>Enter a new password for your account (at least 6 characters).</p>
+    <h1>New password</h1>
+    <p>At least 6 characters.</p>
     <label for="rpnew">New password</label><input id="rpnew" type="password" autocomplete="new-password">
     <label for="rpnew2">New password again</label><input id="rpnew2" type="password" autocomplete="new-password">
-    <div class="err" id="rpmsg"></div>
+    <div class="err" id="rpmsg" role="alert"></div>
     <button class="btn" id="rpbtn" type="button">Save new password</button>
   </div>
 </section>
 
 <section id="noaccess" class="noacc hide">
   <div class="cardbox">
-    <h2>You're not in a league yet</h2>
-    <p>You're logged in as <b id="naname"></b>, but you haven't been added to a league yet. Ask your league's administrator to add you, then tap Check again.</p>
-    <p id="nadetail" style="color:var(--gold)"></p>
+    <h1>You're not in a league yet</h1>
+    <p>You're logged in as <b id="naname"></b>. Ask your league's administrator to add you, then tap Check again.</p>
+    <p id="nadetail" class="note"></p>
     <div class="row">
-      <button class="btn alt" id="nacheck" type="button">Check again</button>
-      <button class="btn" id="nalogout" type="button">Log out</button>
+      <button class="btn" id="nacheck" type="button">Check again</button>
+      <button class="btn alt" id="nalogout" type="button">Log out</button>
     </div>
   </div>
 </section>
 
 <section id="needemail" class="noacc hide">
   <div class="cardbox">
-    <h2>Add your email</h2>
-    <p>Your account doesn't have an email address yet. Add one to get a reminder before picks lock and your results after each week.</p>
+    <h1>Add your email</h1>
+    <p>For a reminder before picks lock, and your results after each week.</p>
     <div class="pfform"><label for="neemail">Email</label>
     <input id="neemail" type="email" inputmode="email" autocomplete="email" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
-    <div class="err" id="neerr"></div>
-    <button class="btn" id="nebtn" type="button" style="width:100%;margin-top:6px">Save and continue</button>
-    <button class="btn alt" id="neskip" type="button" style="width:100%;margin-top:8px">Skip for now</button>
-    <p class="muted" style="margin:8px 0 0;font-size:12px;text-align:center">You can add it later on your Profile page.</p>
-    <div style="text-align:center;margin-top:12px"><button class="linkbtn" id="nelogout" type="button">Log out</button></div>
+    <div class="err" id="neerr" role="alert"></div>
+    <button class="btn full" id="nebtn" type="button">Save</button>
+    <button class="btn alt full" id="neskip" type="button">Not now</button>
+    <div class="center"><button class="linkbtn" id="nelogout" type="button">Log out</button></div>
   </div>
 </section>
 
 <div id="app" class="hide">
-  <div id="ptr" class="ptr" aria-hidden="true"><span class="pball">&#127944;</span><span id="ptrtxt">Pull down to refresh</span></div>
+  <div id="ptr" class="ptr" aria-hidden="true"><svg class="pball ic"><use href="#i-ball"/></svg><span id="ptrtxt">Pull down to refresh</span></div>
   <div id="netbar" class="netbar hide" role="status"></div>
   <main>
     <div id="wkbanner" class="wkbanner hide"></div>
-    <section id="picks" class="view">
+    <section id="picks" class="view" role="tabpanel" aria-labelledby="t-picks">
       <div id="wincard" class="hide"></div>
       <div id="pnote" class="pnote hide"></div>
       <div id="howto" class="hide"></div>
-      <div id="lockbar" class="lockbar hide"></div>
-      <div id="viewsw" class="pills viewsw hide" role="tablist" aria-label="How to show the games">
-        <button type="button" data-view="one" role="tab">One at a time</button><button type="button" data-view="all" role="tab">All games</button>
+      <div class="ptools" id="ptools">
+        <div id="lockbar" class="lockbar hide"></div>
+        <div class="ptools-r">
+          <button id="namesbtn" class="nchip hide" type="button" aria-haspopup="dialog"></button>
+          <div id="viewsw" class="seg viewsw hide" role="tablist" aria-label="How to show the games">
+            <button type="button" data-view="one" role="tab" aria-label="One at a time" title="One at a time"><svg class="ic"><use href="#i-card"/></svg></button>
+            <button type="button" data-view="all" role="tab" aria-label="All games" title="All games"><svg class="ic"><use href="#i-rows"/></svg></button>
+          </div>
+        </div>
       </div>
       <div id="allset" class="hide"></div>
       <div id="summary"></div>
       <div id="games"></div>
       <div id="offer" class="hide"></div>
     </section>
-    <section id="score" class="view hide">
-      <div id="sctitle"></div>
+    <section id="score" class="view hide" role="tabpanel" aria-labelledby="t-score">
+      <div id="sctitle" class="pagehead"></div>
       <div id="leader"></div>
       <div id="scnote"></div>
       <div id="scextra"></div>
       <div class="tw sc"><table id="sctable"></table></div>
     </section>
-    <section id="stand" class="view hide">
-      <div id="sttitle"></div>
+    <section id="stand" class="view hide" role="tabpanel" aria-labelledby="t-stand">
+      <div id="sttitle" class="pagehead"></div>
       <div id="stnote"></div>
       <div class="tw"><table id="sttable"></table></div>
       <div id="race"></div>
@@ -143,93 +199,148 @@
       <div id="pastseasons"></div>
     </section>
     <section id="cfp" class="hide"><div id="cfpbox"></div></section>
-    <section id="live" class="view hide">
+    <section id="live" class="view hide" role="tabpanel" aria-labelledby="t-live">
       <div id="livebox"></div>
     </section>
+
+    <!-- Settings: an index of grouped rows; each row opens its own page (Profile pages here, Admin pages below) -->
+    <div class="settings sethead hide" id="sethead"><button type="button" class="back" data-setback><svg class="ic"><use href="#i-chev-l"/></svg><span>Settings</span></button><h1 id="settitle"></h1><button type="button" class="iconbtn info hide" id="sethelp" aria-label="About this page"><svg class="ic"><use href="#i-info"/></svg></button></div>
     <section id="prof" class="view hide">
-      <div style="padding:6px 16px 56px">
-        <div class="pills ptabs hide" role="tablist"><button type="button" data-ptab="prof" class="on">Profile</button><button type="button" data-ptab="admin">Admin</button></div>
-        <div class="wzbox profhead"><span class="av big" id="pfav"></span><div><div class="pfname" id="pfname"></div><div class="muted" id="pfuser"></div></div></div>
-        <div class="wzbox pfform" id="pfdbbox"><h3 style="margin:0">League</h3><p class="muted" style="margin:4px 0 0">You're in more than one league. Choose which one to show.</p><select id="dbsel" aria-label="League"></select></div>
-        <div class="wzbox pfform">
-          <h3 style="margin:0">Email</h3>
-          <p class="muted" style="margin:4px 0 0">Where your pick reminders and weekly results go.</p>
-          <input id="pfemail" type="email" inputmode="email" autocomplete="email" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Email" style="width:100%;margin-top:10px">
-          <div id="pfemailpwrow" class="hide">
-            <label for="pfemailpw">To change your email, enter your password</label>
-            <div class="addrow" style="margin-top:0"><input id="pfemailpw" type="password" autocomplete="current-password"><button class="btn" id="pfemailbtn" type="button">Save</button></div>
+      <div class="settings">
+        <div id="setindex">
+          <div class="profhead"><span class="av big" id="pfav"></span><div><div class="pfname" id="pfname"></div><div class="muted" id="pfuser"></div></div></div>
+          <div class="group">
+            <button type="button" class="setrow" data-open="account"><svg class="ic"><use href="#i-user"/></svg><span>Account</span><small data-val="account"></small><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
+            <button type="button" class="setrow" data-open="notify"><svg class="ic"><use href="#i-bell"/></svg><span>Notifications</span><small data-val="notify"></small><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
+            <button type="button" class="setrow hide" data-open="league" id="row-league"><svg class="ic"><use href="#i-layers"/></svg><span>League</span><small data-val="league"></small><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
+            <button type="button" class="setrow hide" data-open="layout" id="row-layout"><svg class="ic"><use href="#i-duo"/></svg><span>Layout</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
+            <button type="button" class="setrow" id="helpbtn"><svg class="ic"><use href="#i-help"/></svg><span>How it works</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
           </div>
-          <div class="err" id="pfemailmsg"></div>
+          <div id="setcheck" class="hide"><h2 class="grouph">Get your league ready</h2><div class="group" id="setchecklist"></div></div>
+          <div id="setadmin" class="hide">
+            <h2 class="grouph">League admin</h2>
+            <div class="group">
+              <button type="button" class="setrow" data-open="players"><svg class="ic"><use href="#i-users"/></svg><span>Players</span><small data-val="players"></small><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
+              <button type="button" class="setrow" data-open="add"><svg class="ic"><use href="#i-userplus"/></svg><span>Add a player</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
+              <button type="button" class="setrow" data-open="emails"><svg class="ic"><use href="#i-mail"/></svg><span>Player emails</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
+            </div>
+            <h2 class="grouph">League rules</h2>
+            <div class="group">
+              <button type="button" class="setrow" data-open="privacy"><svg class="ic"><use href="#i-eyeoff"/></svg><span>Pick privacy</span><small data-val="privacy"></small><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
+              <button type="button" class="setrow" data-open="ranking"><svg class="ic"><use href="#i-stand"/></svg><span>Standings</span><small data-val="ranking"></small><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
+              <button type="button" class="setrow" data-open="names"><svg class="ic"><use href="#i-text"/></svg><span>Team names</span><small data-val="names"></small><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
+              <button type="button" class="setrow" data-open="competition"><svg class="ic"><use href="#i-trophy"/></svg><span>Competition</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
+              <button type="button" class="setrow" data-open="celebrations"><svg class="ic"><use href="#i-spark"/></svg><span>Celebrations</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
+            </div>
+            <h2 class="grouph">Messages</h2>
+            <div class="group">
+              <button type="button" class="setrow" data-open="sending"><svg class="ic"><use href="#i-bell"/></svg><span>Emails &amp; notifications</span><small data-val="sending"></small><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
+              <button type="button" class="setrow" data-open="cfp"><svg class="ic"><use href="#i-bracket"/></svg><span>College Football Playoff</span><small data-val="cfp"></small><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
+            </div>
+            <h2 class="grouph">Maintenance</h2>
+            <div class="group">
+              <button type="button" class="setrow" data-open="rules"><svg class="ic"><use href="#i-shield"/></svg><span>Database rules</span><small data-val="rules"></small><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
+              <button type="button" class="setrow" data-open="archive"><svg class="ic"><use href="#i-archive"/></svg><span>Season archive</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
+              <button type="button" class="setrow" data-open="leagues"><svg class="ic"><use href="#i-layers"/></svg><span>Leagues</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
+              <button type="button" class="setrow" data-open="activity"><svg class="ic"><use href="#i-list"/></svg><span>Activity</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
+            </div>
+          </div>
+          <div class="group">
+            <button type="button" class="setrow danger" id="acctlogout"><svg class="ic"><use href="#i-logout"/></svg><span>Log out</span></button>
+          </div>
         </div>
-        <div class="wzbox pfform">
-          <h3 style="margin:0">Change password</h3>
-          <label for="pfcur">Current password</label><input id="pfcur" type="password" autocomplete="current-password">
-          <label for="pfnew">New password (at least 6 characters)</label><input id="pfnew" type="password" autocomplete="new-password">
-          <label for="pfnew2">New password again</label><input id="pfnew2" type="password" autocomplete="new-password">
-          <button class="btn full" id="pfpassbtn" type="button" style="width:100%;margin-top:14px">Change password</button>
-          <div class="err" id="pfpassmsg"></div>
+
+        <div class="setpage pfform hide" data-page="account">
+          <div class="panel">
+            <label for="pfemail">Email</label>
+            <input id="pfemail" type="email" inputmode="email" autocomplete="email" autocapitalize="off" autocorrect="off" spellcheck="false">
+            <div id="pfemailpwrow" class="hide">
+              <label for="pfemailpw">To change your email, enter your password</label>
+              <div class="addrow"><input id="pfemailpw" type="password" autocomplete="current-password"><button class="btn" id="pfemailbtn" type="button">Save</button></div>
+            </div>
+            <div class="err" id="pfemailmsg" role="status"></div>
+          </div>
+          <h2 class="grouph">Change password</h2>
+          <div class="panel">
+            <label for="pfcur">Current password</label><input id="pfcur" type="password" autocomplete="current-password">
+            <label for="pfnew">New password (at least 6 characters)</label><input id="pfnew" type="password" autocomplete="new-password">
+            <label for="pfnew2">New password again</label><input id="pfnew2" type="password" autocomplete="new-password">
+            <button class="btn full" id="pfpassbtn" type="button">Change password</button>
+            <div class="err" id="pfpassmsg" role="status"></div>
+          </div>
         </div>
-        <div class="wzbox pfform" id="pfpush">
-          <h3 style="margin:0">Notifications</h3>
-          <p class="muted" id="pushnote" style="margin:4px 0 0"></p>
-          <button class="btn full" id="pushbtn" type="button" style="width:100%;margin-top:12px">Turn on notifications</button>
-          <button class="btn alt full hide" id="pushtest" type="button" style="width:100%;margin-top:8px">Send me a test notification</button>
-          <div class="err" id="pushmsg"></div>
+        <div class="setpage hide" data-page="notify">
+          <div class="panel" id="pfpush">
+            <p class="muted" id="pushnote"></p>
+            <button class="btn full" id="pushbtn" type="button">Turn on notifications</button>
+            <button class="btn alt full hide" id="pushtest" type="button">Send me a test notification</button>
+            <div class="err" id="pushmsg" role="status"></div>
+          </div>
+          <div id="pfprefs">
+            <h2 class="grouph">NFL</h2>
+            <div class="panel sws">
+              <label class="sw"><span>Results email when a week is final</span><input type="checkbox" data-pref="resultsEmail"></label>
+              <label class="sw"><span>Results notification when a week is final</span><input type="checkbox" data-pref="resultsPush"></label>
+              <label class="sw"><span>Reminder email when you're missing picks</span><input type="checkbox" data-pref="remindEmail"></label>
+              <label class="sw"><span>Reminder notification when you're missing picks</span><input type="checkbox" data-pref="remindPush"></label>
+              <label class="sw"><span>Notification when each game you picked ends</span><input type="checkbox" data-pref="gamePush"></label>
+            </div>
+            <h2 class="grouph">College Football Playoff</h2>
+            <div class="panel sws">
+              <label class="sw"><span>Bracket emails (announced, reminder before the lock)</span><input type="checkbox" data-pref="cfpEmail"></label>
+              <label class="sw"><span>Bracket notifications (announced, reminder, after each round)</span><input type="checkbox" data-pref="cfpPush"></label>
+            </div>
+            <div class="err" id="prefmsg" role="status"></div>
+          </div>
         </div>
-        <div class="wzbox ns" id="pfprefs">
-          <h3 style="margin:0">What you get</h3>
-          <p class="muted" style="margin:4px 0 0">Choose your own emails and phone notifications. Phone notifications also need to be turned on above.</p>
-          <h4>NFL</h4>
-          <label class="sw"><input type="checkbox" data-pref="resultsEmail"><span>Results email when a week is final</span></label>
-          <label class="sw"><input type="checkbox" data-pref="resultsPush"><span>Results notification when a week is final</span></label>
-          <label class="sw"><input type="checkbox" data-pref="remindEmail"><span>Reminder email when you're missing picks</span></label>
-          <label class="sw"><input type="checkbox" data-pref="remindPush"><span>Reminder notification when you're missing picks</span></label>
-          <label class="sw"><input type="checkbox" data-pref="gamePush"><span>Notification when each game you picked ends</span></label>
-          <h4>College Football Playoff</h4>
-          <label class="sw"><input type="checkbox" data-pref="cfpEmail"><span>Bracket emails (bracket announced, reminder before the lock)</span></label>
-          <label class="sw"><input type="checkbox" data-pref="cfpPush"><span>Bracket notifications (announced, reminder, after each round)</span></label>
-          <div class="err" id="prefmsg"></div>
+        <div class="setpage pfform hide" data-page="league" id="pfdbbox">
+          <div class="panel"><label for="dbsel">Show this league</label><select id="dbsel"></select></div>
         </div>
-        <div class="wzbox pfform hide" id="pflayout">
-          <h3 style="margin:0">Layout</h3>
-          <p class="muted" style="margin:4px 0 0">The iPhone Duo gets its own layout when it's unfolded. Every other phone, tablet and computer uses the standard one.</p>
-          <select id="layoutsel" aria-label="Layout"><option value="auto">Automatic</option><option value="duo">iPhone Duo layout</option><option value="std">Standard layout</option></select>
-          <p class="muted" id="scrinfo" style="margin:8px 0 0;font-size:12px"></p>
+        <div class="setpage pfform hide" data-page="layout" id="pflayout">
+          <div class="panel">
+            <label for="layoutsel">Layout</label>
+            <select id="layoutsel"><option value="auto">Automatic</option><option value="duo">Two columns (iPhone Duo)</option><option value="std">One column</option></select>
+            <p class="muted small" id="scrinfo"></p>
+          </div>
         </div>
-        <button class="btn alt" id="acctlogout" type="button" style="width:100%;margin-top:12px">Log out</button>
       </div>
     </section>
+
     <section id="admin" class="view hide">
-      <div id="admbox" style="padding:6px 16px 56px">
-        <div class="pills ptabs hide" role="tablist"><button type="button" data-ptab="prof">Profile</button><button type="button" data-ptab="admin" class="on">Admin</button></div>
-        <div class="wzbox">
-          <h3 style="margin:0">Players in <span id="nulg2"></span></h3>
-          <p style="margin:4px 0 0;color:var(--muted);font-size:13px">&#127944; makes or changes their picks, &#9208; sets them aside (inactive), &#128273; sets a new password, &#9998; renames, &times; removes a player.</p>
+      <div id="admbox" class="settings">
+        <div class="setpage hide" data-page="players">
+          <p class="muted lead">In <b id="nulg2"></b></p>
           <ul class="plist" id="plist"></ul>
         </div>
-        <div class="wzbox pfform" id="addbox">
-          <h3 style="margin:0">Add a player</h3>
-          <p class="muted" style="margin:4px 0 0">Creates their login, adds them to <b id="nulg"></b>, then gives you a message with their details to send them. Someone who already has a login (in another league) keeps their password.</p>
-          <label for="nuuser">Username (letters, numbers, - and _)</label>
-          <input id="nuuser" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
-          <label for="nupass">Password (at least 6 characters)</label>
-          <div class="addrow" style="margin-top:0"><input id="nupass" type="text" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false"><button class="btn alt" id="nugen" type="button">New</button></div>
-          <button class="btn full" id="nubtn" type="button">Add player</button>
-          <div class="err" id="nuerr"></div>
-          <div id="nudone" class="hide">
-            <textarea id="numsg" rows="7" readonly aria-label="Message for the new player"></textarea>
-            <button class="btn full" id="nucopy" type="button">Copy login details</button>
+        <div class="setpage pfform hide" data-page="add" id="addbox">
+          <div class="panel">
+            <label for="nuuser">Username (letters, numbers, - and _)</label>
+            <input id="nuuser" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+            <label for="nupass">Password (at least 6 characters)</label>
+            <div class="addrow"><input id="nupass" type="text" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false"><button class="btn alt" id="nugen" type="button">New</button></div>
+            <button class="btn full" id="nubtn" type="button">Add to <span id="nulg"></span></button>
+            <div class="err" id="nuerr" role="status"></div>
+          </div>
+          <div id="nudone" class="hide panel">
+            <label for="numsg">Send them this</label>
+            <textarea id="numsg" rows="7" readonly></textarea>
+            <button class="btn full" id="nucopy" type="button"><span class="swap">Copy login details</span></button>
           </div>
         </div>
-        <div class="wzbox ns" id="pvbox">
-          <h3 style="margin:0">Pick privacy</h3>
-          <p class="muted" style="margin:4px 0 0">For <b id="pvlg"></b>. When this is off, everyone can see everyone's picks as soon as they're made.</p>
-          <label class="sw"><input type="checkbox" id="pv-hide"><span>Hide each player's picks from the others until that game kicks off</span></label>
-          <div class="err" id="pv-msg"></div>
+        <div class="setpage hide" data-page="emails">
+          <ul class="plist" id="elist"></ul>
+          <button class="btn alt full" id="testmail" type="button">Send a test email to me</button>
+          <div class="err" id="mailmsg" role="status"></div>
+          <p class="muted small" id="maillast"></p>
         </div>
-        <div class="wzbox ns" id="rkbox">
-          <h3 style="margin:0">Standings</h3>
-          <p class="muted" style="margin:4px 0 0">How <b id="rklg"></b> ranks players for the season. Weekly winners are the same either way.</p>
+        <div class="setpage hide" data-page="privacy" id="pvbox">
+          <div class="panel sws">
+            <label class="sw"><span>Hide each player's picks from the others until that game kicks off</span><input type="checkbox" id="pv-hide"></label>
+          </div>
+          <p class="muted small">In <b id="pvlg"></b>. Off: everyone sees every pick as soon as it's made.</p>
+          <div class="err" id="pv-msg" role="status"></div>
+        </div>
+        <div class="setpage hide" data-page="ranking" id="rkbox">
           <div class="rkopts" role="radiogroup" aria-label="How players are ranked">
             <label class="rkopt"><input type="radio" name="rkmode" value="pct"><span><b>Pct since joining</b> <em>Default</em>
               <small>Correct picks &divide; games played since each player's first week. Weeks before someone joined don't count. A skipped game counts as a miss.</small>
@@ -244,128 +355,127 @@
               <small>The most correct picks for the season. A missed week counts as 0.</small></span></label>
           </div>
           <div id="rkjoin" class="hide">
-            <h4>When each player joined</h4>
-            <p class="muted">A player joins in the first week they pick anything. Choose an earlier week for someone who was in the league but forgot to pick, so those weeks count.</p>
+            <h2 class="grouph">When each player joined</h2>
+            <p class="muted small">A player joins in the first week they pick anything. Choose an earlier week for someone who was in the league but forgot to pick, so those weeks count.</p>
             <ul class="rkjoin" id="rkjoinlist"></ul>
           </div>
-          <div class="row"><button type="button" class="btn" id="rksave">Save</button></div>
-          <div class="err" id="rkmsg"></div>
+          <button type="button" class="btn hide" id="rksave">Save</button>
+          <div class="err" id="rkmsg" role="status"></div>
+          <span class="hide" id="rklg"></span>
         </div>
-        <div class="wzbox ns" id="tnbox">
-          <h3 style="margin:0">Team names</h3>
-          <p class="muted" style="margin:4px 0 0">Custom NFL team names for <b id="tnlg"></b>. They show on the Picks cards, with the real name underneath; abbreviations, logos, emails and notifications stay the same. Players choose which names they see from the chip at the top of the NFL page.</p>
-          <label class="sw"><input type="checkbox" id="tn-on"><span>Use custom team names in this league</span></label>
-          <h4>Naming profiles</h4>
+        <div class="setpage hide" data-page="names" id="tnbox">
+          <div class="panel sws"><label class="sw"><span>Use custom team names in <b id="tnlg"></b></span><input type="checkbox" id="tn-on"></label></div>
+          <h2 class="grouph">Naming profiles</h2>
           <ul class="tnlist" id="tnlist"></ul>
-          <div class="row tnaddrow"><input id="tnnew" type="text" placeholder="New profile name" aria-label="New profile name" autocomplete="off"><button type="button" class="btn" id="tnadd">New profile</button></div>
-          <h4>League default</h4>
+          <div class="addrow tnaddrow"><input id="tnnew" type="text" placeholder="New profile name" aria-label="New profile name" autocomplete="off"><button type="button" class="btn" id="tnadd">New profile</button></div>
+          <h2 class="grouph">League default</h2>
           <select id="tndef" aria-label="League default team names"></select>
-          <p class="muted tnhelp">What players see until they choose their own.</p>
-          <h4>Make everyone use</h4>
+          <p class="muted small">What players see until they choose their own.</p>
+          <h2 class="grouph">Make everyone use</h2>
           <select id="tnforce" aria-label="Make everyone use these team names"></select>
-          <p class="muted tnhelp">While a profile is chosen here, nobody can pick their own (the chip shows it with a lock). Set it back and each player's own choice returns.</p>
-          <div class="err" id="tnmsg"></div>
+          <p class="muted small">While a profile is chosen here, nobody can pick their own.</p>
+          <div class="err" id="tnmsg" role="status"></div>
         </div>
-        <div class="wzbox ns" id="fxbox">
-          <h3 style="margin:0">Celebrations</h3>
-          <p class="muted" style="margin:4px 0 0">Confetti and a short message for players in <b id="fxlg"></b>. Phones set to reduce motion get the message without confetti.</p>
-          <label class="sw"><input type="checkbox" data-fx="allset"><span>A player finishes the week's picks</span></label>
-          <label class="sw"><input type="checkbox" data-fx="won"><span>A player wins the week</span></label>
-          <label class="sw"><input type="checkbox" data-fx="perfect"><span>A player gets every game right in a week</span></label>
-          <label class="sw"><input type="checkbox" data-fx="champ"><span>A player picks their CFP national champion</span></label>
-          <label class="sw"><input type="checkbox" data-fx="season"><span>The season ends: a trophy for the champion, and a card for everyone saying who won</span></label>
-          <div class="err" id="fxmsg"></div>
+        <div class="setpage hide" data-page="competition" id="cxbox">
+          <h2 class="grouph">Week winner</h2>
+          <div class="panel sws">
+            <label class="sw"><span>&#128081; beside the latest week's winner until the next week is final</span><input type="checkbox" data-cx="crown"></label>
+            <label class="sw"><span>A card on Picks for everyone saying who won the week, with their best call (for 4 days)</span><input type="checkbox" data-cx="card"></label>
+            <label class="sw"><span>Gold column on the Scorecard for the week's winner</span><input type="checkbox" data-cx="gold"></label>
+            <label class="sw"><span>Weeks won in a row (trophy case and the winner card)</span><input type="checkbox" data-cx="streaks"></label>
+          </div>
+          <h2 class="grouph">During the week</h2>
+          <div class="panel sws">
+            <label class="sw"><span>Week race on the Scorecard: who would win if games ended now, who can still win, what each player needs</span><input type="checkbox" data-cx="race"></label>
+            <label class="sw"><span>&#9889; on a pick nobody else made (glowing if it wins)</span><input type="checkbox" data-cx="lone"></label>
+            <label class="sw"><span>Weekly awards once the week is final: Upset of the week and Ouch</span><input type="checkbox" data-cx="awards"></label>
+          </div>
+          <h2 class="grouph">Season</h2>
+          <div class="panel sws">
+            <label class="sw"><span>&#128293; / &#129482; on Standings for players hot or cold over the last 3 weeks</span><input type="checkbox" data-cx="hot"></label>
+            <label class="sw"><span>&#127942; beside the defending champion all next season</span><input type="checkbox" data-cx="defend"></label>
+            <label class="sw"><span>Hall of Champions on Standings (from the season archive)</span><input type="checkbox" data-cx="hall"></label>
+          </div>
+          <div class="err" id="cxmsg" role="status"></div>
+          <span class="hide" id="cxlg"></span>
         </div>
-        <div class="wzbox ns" id="cxbox">
-          <h3 style="margin:0">Competition</h3>
-          <p class="muted" style="margin:4px 0 0">Extras for <b id="cxlg"></b>. Each one saves right away.</p>
-          <h4>Week winner</h4>
-          <label class="sw"><input type="checkbox" data-cx="crown"><span>&#128081; beside the latest week's winner (Scorecard, Standings, Compare) until the next week is final</span></label>
-          <label class="sw"><input type="checkbox" data-cx="card"><span>A card on Picks for everyone saying who won the week, with their best call (for 4 days)</span></label>
-          <label class="sw"><input type="checkbox" data-cx="gold"><span>Gold column on the Scorecard for the week's winner</span></label>
-          <label class="sw"><input type="checkbox" data-cx="streaks"><span>Weeks won in a row (trophy case and the winner card)</span></label>
-          <h4>During the week</h4>
-          <label class="sw"><input type="checkbox" data-cx="race"><span>Week race on the Scorecard: who would win if games ended now, who can still win, and what each player needs</span></label>
-          <label class="sw"><input type="checkbox" data-cx="lone"><span>&#9889; on a pick nobody else made (glowing if it wins)</span></label>
-          <label class="sw"><input type="checkbox" data-cx="awards"><span>Weekly awards once the week is final: Upset of the week and Ouch (Scorecard and the results email)</span></label>
-          <h4>Season</h4>
-          <label class="sw"><input type="checkbox" data-cx="hot"><span>&#128293; / &#129482; on Standings for players hot or cold over the last 3 weeks</span></label>
-          <label class="sw"><input type="checkbox" data-cx="defend"><span>&#127942; beside the defending champion's name all next season</span></label>
-          <label class="sw"><input type="checkbox" data-cx="hall"><span>Hall of Champions on Standings (from the season archive)</span></label>
-          <div class="err" id="cxmsg"></div>
+        <div class="setpage hide" data-page="celebrations" id="fxbox">
+          <div class="panel sws">
+            <label class="sw"><span>A player finishes the week's picks</span><input type="checkbox" data-fx="allset"></label>
+            <label class="sw"><span>A player wins the week</span><input type="checkbox" data-fx="won"></label>
+            <label class="sw"><span>A player gets every game right in a week</span><input type="checkbox" data-fx="perfect"></label>
+            <label class="sw"><span>A player picks their CFP national champion</span><input type="checkbox" data-fx="champ"></label>
+            <label class="sw"><span>The season ends: a trophy for the champion, and a card for everyone saying who won</span><input type="checkbox" data-fx="season"></label>
+          </div>
+          <div class="err" id="fxmsg" role="status"></div>
+          <span class="hide" id="fxlg"></span>
         </div>
-        <div class="wzbox">
-          <h3 style="margin:0">Player emails</h3>
-          <p style="margin:4px 0 0;color:var(--muted);font-size:13px">Where each player's results and reminders go. Players can also change their own on their Profile page.</p>
-          <ul class="plist" id="elist"></ul>
-          <button class="btn alt full" id="testmail" type="button">Send a test email to me</button>
-          <div class="err" id="mailmsg"></div>
-          <p id="maillast" style="margin:6px 0 0;color:var(--muted);font-size:12px"></p>
-        </div>
-        <div class="wzbox" id="rulesbox">
-          <h3 style="margin:0">Database rules</h3>
-          <p class="muted" id="rulesmsg" style="margin:4px 0 0">Checking&hellip;</p>
-          <button class="btn full" id="rulesbtn" type="button">Install the latest rules</button>
-        </div>
-        <div class="wzbox">
-          <h3 style="margin:0">Leagues</h3>
-          <p class="muted" style="margin:4px 0 0">You're working in <b id="dbcur"></b>. Each player only sees the leagues they've been added to. Switch leagues on your Profile page.</p>
-          <div class="addrow"><input id="newdb" type="text" maxlength="30" placeholder="New league name" aria-label="New league name"><button class="btn" id="newdbbtn" type="button">Create</button></div>
-          <div class="err" id="newdbmsg"></div>
-        </div>
-        <div class="wzbox ns" id="nsbox">
-          <h3 style="margin:0">Emails &amp; notifications</h3>
-          <p class="muted" style="margin:4px 0 0">Changes apply within 15 minutes. No rebuild needed.</p>
-          <label class="sw warn"><input type="checkbox" id="ns-paused"><span>Pause all emails and notifications</span></label>
-          <h4>When a week is final</h4>
-          <label class="sw"><input type="checkbox" id="ns-resultsEmail"><span>Results email</span></label>
-          <label class="sw"><input type="checkbox" id="ns-resultsPush"><span>Results notification</span></label>
-          <label class="row2"><span>Send</span><select id="ns-delay">
-            <option value="0">as soon as the last game ends</option><option value="30">30 minutes after</option><option value="60">1 hour after</option>
-            <option value="120">2 hours after</option><option value="240">4 hours after</option><option value="480">8 hours after</option><option value="720">12 hours after</option>
-          </select></label>
-          <h4>Before kickoff</h4>
-          <label class="sw"><input type="checkbox" id="ns-remindEmail"><span>Reminder email (only to players missing picks)</span></label>
-          <label class="sw"><input type="checkbox" id="ns-remindPush"><span>Reminder notification (only to players missing picks)</span></label>
-          <div class="muted" style="margin:10px 0 6px">Remind this long before kickoff (pick up to 4):</div>
-          <div class="chips" id="ns-leads"></div>
-          <label class="sw"><input type="checkbox" id="ns-everyGameDay"><span>Before every game day (Thursday, Sunday, Monday&hellip;), not only the week's first game</span></label>
-          <h4>During games</h4>
-          <label class="sw"><input type="checkbox" id="ns-gamePush"><span>Notify players when each game they picked ends</span></label>
-          <h4>Email details</h4>
-          <label class="row2"><span>Sender name</span><input id="ns-fromName" type="text" maxlength="40"></label>
-          <label class="col2"><span>Note added to every email</span><textarea id="ns-note" maxlength="400" rows="3" placeholder="Optional, e.g. Pizza at Dakota's for the Super Bowl!"></textarea></label>
-          <button class="btn full" id="ns-save" type="button">Save settings</button>
-          <div class="err" id="ns-msg"></div>
-          <p class="muted" id="ns-next" style="margin:8px 0 0"></p>
+        <div class="setpage hide" data-page="sending" id="nsbox">
+          <div class="panel sws"><label class="sw warn"><span>Pause all emails and notifications</span><input type="checkbox" id="ns-paused"></label></div>
+          <h2 class="grouph">When a week is final</h2>
+          <div class="panel sws">
+            <label class="sw"><span>Results email</span><input type="checkbox" id="ns-resultsEmail"></label>
+            <label class="sw"><span>Results notification</span><input type="checkbox" id="ns-resultsPush"></label>
+            <label class="row2"><span>Send</span><select id="ns-delay">
+              <option value="0">as soon as the last game ends</option><option value="30">30 minutes after</option><option value="60">1 hour after</option>
+              <option value="120">2 hours after</option><option value="240">4 hours after</option><option value="480">8 hours after</option><option value="720">12 hours after</option>
+            </select></label>
+          </div>
+          <h2 class="grouph">Before kickoff</h2>
+          <div class="panel sws">
+            <label class="sw"><span>Reminder email (only to players missing picks)</span><input type="checkbox" id="ns-remindEmail"></label>
+            <label class="sw"><span>Reminder notification (only to players missing picks)</span><input type="checkbox" id="ns-remindPush"></label>
+            <div class="chiplabel">Remind this long before kickoff (up to 4)</div>
+            <div class="chips" id="ns-leads"></div>
+            <label class="sw"><span>Before every game day (Thursday, Sunday, Monday&hellip;), not only the week's first game</span><input type="checkbox" id="ns-everyGameDay"></label>
+          </div>
+          <h2 class="grouph">During games</h2>
+          <div class="panel sws"><label class="sw"><span>Notify players when each game they picked ends</span><input type="checkbox" id="ns-gamePush"></label></div>
+          <h2 class="grouph">Email details</h2>
+          <div class="panel">
+            <label class="col2"><span>Sender name</span><input id="ns-fromName" type="text" maxlength="40"></label>
+            <label class="col2"><span>Note added to every email</span><textarea id="ns-note" maxlength="400" rows="3" placeholder="Optional, e.g. Pizza at Dakota's for the Super Bowl!"></textarea></label>
+          </div>
+          <button class="btn hide" id="ns-save" type="button">Save</button>
+          <div class="err" id="ns-msg" role="status"></div>
+          <p class="muted small" id="ns-next"></p>
           <button class="btn alt full" id="ns-now" type="button">Send a reminder now</button>
-          <div class="err" id="ns-nowmsg"></div>
+          <div class="err" id="ns-nowmsg" role="status"></div>
         </div>
-        <div class="wzbox ns" id="csbox">
-          <h3 style="margin:0">College Football Playoff</h3>
-          <p class="muted" style="margin:4px 0 0">The CFP page (the NFL | CFP switch at the top): the Top 25, then a bracket challenge for every player. When the bracket is announced, everyone gets an email and a notification.</p>
-          <label class="sw"><input type="checkbox" id="cs-on"><span>Show the CFP page</span></label>
-          <label class="row2"><span>Scoring</span><select id="cs-scoring"></select></label>
-          <p class="muted" id="cs-about" style="margin:0 0 6px"></p>
-          <label class="sw"><input type="checkbox" id="cs-remind"><span>Reminder a day before brackets lock (email and notification, only to players who haven't finished)</span></label>
-          <label class="sw"><input type="checkbox" id="cs-rounds"><span>Notification after each round with points and place</span></label>
-          <button class="btn full" id="cs-save" type="button">Save CFP settings</button>
-          <div class="err" id="cs-msg"></div>
-          <h4>Brackets</h4>
+        <div class="setpage hide" data-page="cfp" id="csbox">
+          <div class="panel sws">
+            <label class="sw"><span>Show the CFP page</span><input type="checkbox" id="cs-on"></label>
+            <label class="row2"><span>Scoring</span><select id="cs-scoring"></select></label>
+            <p class="muted small" id="cs-about"></p>
+            <label class="sw"><span>Reminder a day before brackets lock (only to players who haven't finished)</span><input type="checkbox" id="cs-remind"></label>
+            <label class="sw"><span>Notification after each round with points and place</span><input type="checkbox" id="cs-rounds"></label>
+          </div>
+          <button class="btn hide" id="cs-save" type="button">Save</button>
+          <div class="err" id="cs-msg" role="status"></div>
+          <h2 class="grouph">Brackets</h2>
           <ul class="alog" id="cs-who"></ul>
         </div>
-        <div class="wzbox pfform" id="arbox">
-          <h3 style="margin:0">Season archive</h3>
-          <p class="muted" style="margin:4px 0 0">Save a season's final standings for good (they show under <b>Past seasons</b> on Standings), or download them as a spreadsheet (CSV).</p>
-          <label class="row2"><span>Season</span><select id="arseason" aria-label="Season"></select></label>
-          <p class="muted" id="arstate" style="margin:4px 0 8px"></p>
-          <div class="wzfoot" style="margin-top:0"><button class="btn" id="arsave" type="button">Save final standings</button><button class="btn alt" id="arcsv" type="button">Download CSV</button></div>
-          <label class="sw"><input type="checkbox" data-cx="autosave"><span>Save the season automatically once the Super Bowl is final (the next time an administrator opens the app)</span></label>
-          <div class="err" id="armsg"></div>
+        <div class="setpage hide" data-page="rules" id="rulesbox">
+          <div class="panel">
+            <p class="muted" id="rulesmsg">Checking&hellip;</p>
+            <button class="btn full" id="rulesbtn" type="button">Install the latest rules</button>
+          </div>
         </div>
-        <div class="wzbox">
-          <h3 style="margin:0">Activity</h3>
-          <p class="muted" style="margin:4px 0 0">Admin changes, password resets and sends from the last 6 months.</p>
+        <div class="setpage pfform hide" data-page="archive" id="arbox">
+          <div class="panel">
+            <label class="row2"><span>Season</span><select id="arseason" aria-label="Season"></select></label>
+            <p class="muted small" id="arstate"></p>
+            <div class="row"><button class="btn" id="arsave" type="button">Save final standings</button><button class="btn alt" id="arcsv" type="button">Download CSV</button></div>
+          </div>
+          <div class="panel sws"><label class="sw"><span>Save the season automatically once the Super Bowl is final</span><input type="checkbox" data-cx="autosave"></label></div>
+          <div class="err" id="armsg" role="status"></div>
+        </div>
+        <div class="setpage hide" data-page="leagues">
+          <p class="muted lead">You're working in <b id="dbcur"></b>.</p>
+          <div class="addrow"><input id="newdb" type="text" maxlength="30" placeholder="New league name" aria-label="New league name"><button class="btn" id="newdbbtn" type="button">Create</button></div>
+          <div class="err" id="newdbmsg" role="status"></div>
+        </div>
+        <div class="setpage hide" data-page="activity">
           <ul class="alog" id="alog"></ul>
         </div>
       </div>
@@ -373,13 +483,31 @@
   </main>
 </div>
 
+<nav class="tabbar hide" id="appnav" aria-label="Pages">
+  <div class="tabs" id="tabs" role="tablist">
+    <span class="tabind" id="tabind" aria-hidden="true"></span>
+    <button id="t-live" type="button" role="tab" aria-selected="false" aria-controls="live"><svg class="ic"><use href="#i-live"/></svg><span>Live</span></button>
+    <button id="t-picks" class="on" type="button" role="tab" aria-selected="true" aria-controls="picks"><svg class="ic"><use href="#i-picks"/></svg><span>Picks</span><span class="cnt hide" id="pickcnt" aria-hidden="true"></span></button>
+    <button id="t-score" type="button" role="tab" aria-selected="false" aria-controls="score"><svg class="ic"><use href="#i-score"/></svg><span>Scorecard</span></button>
+    <button id="t-stand" type="button" role="tab" aria-selected="false" aria-controls="stand"><svg class="ic"><use href="#i-stand"/></svg><span>Standings</span></button>
+  </div>
+  <div class="tabs hide" id="cfptabs" role="tablist">
+    <span class="tabind" id="cfpind" aria-hidden="true"></span>
+    <button id="c-live" type="button" role="tab" aria-selected="false" aria-controls="cfp"><svg class="ic"><use href="#i-live"/></svg><span>Live</span></button>
+    <button id="c-top" class="on" type="button" role="tab" aria-selected="true" aria-controls="cfp"><svg class="ic"><use href="#i-top"/></svg><span>Top 25</span></button>
+    <button id="c-br" type="button" role="tab" aria-selected="false" aria-controls="cfp"><svg class="ic"><use href="#i-bracket"/></svg><span>Bracket</span></button>
+    <button id="c-lb" type="button" role="tab" aria-selected="false" aria-controls="cfp"><svg class="ic"><use href="#i-stand"/></svg><span>Standings</span></button>
+  </div>
+</nav>
+
 <div id="cele" class="hide"></div>
 <div id="toast" role="status" aria-live="polite"></div>
+<div id="announce" class="sr" aria-live="polite"></div>
 <div id="sheet" class="sheet hide" role="dialog" aria-modal="true" aria-labelledby="sheettitle">
   <div class="sheetbg" data-close></div>
   <div class="sheetbox">
     <div class="grab" aria-hidden="true"></div>
-    <div class="sheethead"><h3 id="sheettitle"></h3><button type="button" class="iconbtn sheetx" data-close aria-label="Close">&times;</button></div>
+    <div class="sheethead"><h2 id="sheettitle"></h2><button type="button" class="iconbtn sheetx" data-close aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button></div>
     <div id="sheetbody"></div>
   </div>
 </div>
