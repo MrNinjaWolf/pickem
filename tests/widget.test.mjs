@@ -67,3 +67,23 @@ test('players set aside are left out, and the offseason has no week', () => {
   assert.equal(r.week, null);
   assert.deepEqual(r.season.top.map(x => x.p), ['Alex', 'Blair']);
 });
+
+test('the week table: everyone\'s record, +/-, and what they would have if the live games ended now', () => {
+  const r = base();
+  assert.deepEqual(r.week.table.map(x => [x.p, x.c, x.l, x.now, x.place]), [['Alex', 1, 0, 2, 1], ['Casey', 1, 0, 1, 1], ['Blair', 0, 1, 1, 3]]);
+  assert.equal(r.week.table[0].me, true);
+});
+
+test('the season table has everyone, with movement since the latest finished week', () => {
+  const r = base({name: 'Blair'});
+  assert.deepEqual(r.season.table.map(x => [x.p, x.rank, x.val, x.move]), [['Alex', 1, 4, 0], ['Blair', 2, 3, 1], ['Casey', 3, 3, -1]]);
+});
+
+test('the chase: who is just above and below you, and the games where your picks differ', () => {
+  const open = base({name: 'Blair'}).chase;
+  assert.deepEqual([open.above.p, open.above.gap, open.below.p, open.below.gap], ['Alex', 1, 'Casey', 0]);
+  assert.deepEqual(open.splits.map(x => [x.id, x.vs]), [['c2', ['Casey']], ['c3', ['Alex']]]);
+  // with pick privacy on, Alex's pick for LAR-ARI (not kicked off) stays hidden
+  const hidden = base({name: 'Blair', settings: {hidePicks: true, rank: {mode: 'total'}}}).chase;
+  assert.deepEqual(hidden.splits.map(x => x.id), ['c2']);
+});
