@@ -38,7 +38,7 @@ export function widgetStats({league, name, leagues = [], week, last, seasonKeys,
   const hide = !!settings.hidePicks, out = inactiveIn(settings);
   const names = Object.keys(profiles || {}).filter(n => !out.has(n) || n === name);
   const pickOf = (n, k, id) => (((picks || {})[k] || {})[n] || {})[id];
-  const res = {v: 1, t, league, name, leagues, week: null, games: [], last: null, season: null, race: null};
+  const res = {v: 1, t, league, name, leagues, week: null, games: [], last: null, season: null, race: null, chase: null};
 
   // ---- this week
   if (week) {
@@ -75,6 +75,21 @@ export function widgetStats({league, name, leagues = [], week, last, seasonKeys,
       }
       return gameRow(g, mine(g.id), share);
     });
+    // everyone's week: correct picks, +/-, and what they'd have if the games being played ended now. Only games that
+    // have kicked off count, and picked is a count (the Scorecard shows who has picked even with pick privacy on).
+    const ifNow = seen.map(g => g.state === 'in' ? {...g, state: 'post'} : g), tb = weekTiebreak(k);
+    const placeOf = new Map(places.map(r => [r.p, r.place]));
+    res.week.table = names.filter(n => !out.has(n) || games.some(g => pick(n, g.id))).map(n => {
+      let wc = 0, wl = 0, np = 0, pn = 0;
+      for (const g of seen) {
+        const p = pick(n, g.id), w = winner(g);
+        if (!p) continue;
+        if (g.state === 'in') { pn++; const x = ifNow.find(y => y.id === g.id); if (winner(x) === p) np++; }
+        else if (w && w !== 'TIE') { if (p === w) wc++; else wl++; }
+      }
+      return {p: n, c: wc, l: wl, d: tb ? weekDiff(seen, id => pick(n, id)) : null, now: wc + np, pending: pn,
+        picked: games.filter(g => pick(n, g.id)).length, place: placeOf.get(n) || null, me: n === name};
+    }).sort((x, y) => (x.place || 999) - (y.place || 999) || y.now - x.now || y.picked - x.picked || x.p.localeCompare(y.p));
     // the week race, while games are being played (not while a hidden pick could still show through)
     if (extraOn(settings, 'race') && res.week.state === 'live' && names.length > 1 && (!hide || games.every(g => started(g, t)))) {
       const r = weekRace(k, games, names, pick);
@@ -101,20 +116,35 @@ export function widgetStats({league, name, leagues = [], week, last, seasonKeys,
     const now = table(keys), at = now.rows.findIndex(r => r.p === name), row = now.st.find(r => r.p === name);
     // where you were before the latest finished week, for the arrow
     const finals = keys.filter(k => weekIsFinal(gamesOf(k) || []));
-    let move = null;
-    if (at >= 0 && finals.length >= 2) {
-      const before = table(keys.filter(k => k !== finals.at(-1))), was = before.rows.findIndex(r => r.p === name);
-      if (was >= 0) move = before.rank[was] - now.rank[at];
-    }
-    const streak = extraOn(settings, 'streaks') ? winStreaks(now.winners).now[name] || 0 : 0;
-    const hc = extraOn(settings, 'hot') ? hotCold(names.filter(n => !out.has(n)), keys, gOf, pickOf)[name] : null;
+    const before = finals.length >= 2 ? table(keys.filter(k => k !== finals.at(-1))) : null;
+    const moveOf = p => { if (!before) return null; const i = now.rows.findIndex(r => r.p === p), j = before.rows.findIndex(r => r.p === p);
+      return i >= 0 && j >= 0 ? before.rank[j] - now.rank[i] : null; };
+    const streaks = extraOn(settings, 'streaks') ? winStreaks(now.winners).now : {};
+    const hcAll = extraOn(settings, 'hot') ? hotCold(names.filter(n => !out.has(n)), keys, gOf, pickOf) : {};
+    const streak = streaks[name] || 0, hc = hcAll[name];
     const lead = now.rows[0];
     res.season = {year: keys[0].split('-')[0], mode: rk.mode, by: rankBy(rk), players: now.rows.length,
-      rank: at >= 0 ? now.rank[at] : null, tied: at >= 0 && now.rank.filter(r => r === now.rank[at]).length > 1, move,
+      rank: at >= 0 ? now.rank[at] : null, tied: at >= 0 && now.rank.filter(r => r === now.rank[at]).length > 1, move: at >= 0 ? moveOf(name) : null,
       score: row ? fmtScore(row, rk.mode) : null, c: row ? row.c : 0, l: row ? row.l : 0, d: row ? row.d : 0,
       won: row ? row.won : 0, perfect: row ? row.perfect : 0, streak, hot: hc ? hc.t : null,
       behind: at > 0 && lead ? (rk.mode === 'pct' ? null : lead.score - now.rows[at].score) : null,
-      top: now.rows.slice(0, 5).map((r, i) => ({p: r.p, rank: now.rank[i], score: fmtScore(r, rk.mode), c: r.c, l: r.l, me: r.p === name}))};
+      top: now.rows.slice(0, 5).map((r, i) => ({p: r.p, rank: now.rank[i], score: fmtScore(r, rk.mode), c: r.c, l: r.l, me: r.p === name})),
+      // the whole table, for the Standings page (val: the number the ranking uses, so gaps can be worked out)
+      table: now.rows.map((r, i) => ({p: r.p, rank: now.rank[i], score: fmtScore(r, rk.mode), val: r.score, c: r.c, l: r.l, d: r.d, won: r.won,
+        move: moveOf(r.p), streak: streaks[r.p] || 0, hot: (hcAll[r.p] || {}).t || null, me: r.p === name}))};
+
+    // the chase: the players just above and below you, and this week's games where your picks differ, so you know
+    // who to root for. Their picks only count once a game has kicked off (any time, with pick privacy off).
+    if (at >= 0 && week) {
+      const k = week.key, rival = r => r && {p: r.p, rank: now.rank[now.rows.indexOf(r)], score: fmtScore(r, rk.mode), gap: +(r.score - now.rows[at].score).toFixed(4)};
+      const above = at > 0 ? now.rows[at - 1] : null, below = now.rows[at + 1] || null, mineK = id => pickOf(name, k, id);
+      const splits = [...week.games].sort(byDate).filter(g => g.state !== 'post' && (started(g, t) || !hide) && mineK(g.id)).map(g => {
+        const diff = [above, below].filter(Boolean).filter(r => pickOf(r.p, k, g.id) && pickOf(r.p, k, g.id) !== mineK(g.id)).map(r => r.p);
+        return diff.length ? {id: g.id, state: g.state, detail: g.detail, date: g.date, away: g.away.abbr, home: g.home.abbr,
+          as: g.away.score, hs: g.home.score, pick: mineK(g.id), vs: diff} : null;
+      }).filter(Boolean);
+      res.chase = {mode: rk.mode, me: {rank: now.rank[at], score: fmtScore(now.rows[at], rk.mode)}, above: rival(above), below: rival(below), splits};
+    }
   }
   return res;
 }
