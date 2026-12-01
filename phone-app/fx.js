@@ -1,6 +1,7 @@
-// Small motion helpers for the app (app.js): confetti, numbers that count up, rows that slide to their new
-// places, and restarting a CSS animation. No libraries. Anything that moves checks reduced() first: with the
-// phone's Reduce Motion setting on, numbers and rows just change, and there's no confetti.
+// Small motion and feedback helpers for the app (app.js): confetti, numbers that roll when they change, rows that
+// slide to their new places, a quick blur when one thing swaps for another, a haptic tap, and restarting a CSS
+// animation. No libraries. Anything that moves checks reduced() first: with the phone's Reduce Motion setting on,
+// numbers and rows just change, and there's no confetti.
 
 export const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 /** The app's spring (the same curve as --spring in app.css), for animations started from here. */

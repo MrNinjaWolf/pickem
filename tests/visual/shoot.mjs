@@ -4,8 +4,10 @@
 // - no errors in the browser console.
 //
 // Needs Playwright with Chromium (not a dependency of the site):  npm install --no-save playwright && npx playwright install chromium
-// Run:  npm run shots              (iPhone 13 size)        npm run shots -- --all     (iPhone SE, 13 and Pro Max)
+// Run:  npm run shots              (iPhone 13 size)        npm run shots -- --all     (iPhone SE, 13, Pro Max and a computer)
 //       npm run shots -- --reduce  (with Reduce Motion)    npm run shots -- --only picks,admin
+//       npm run shots -- --settings (every Settings page)  npm run shots -- --slow    (ESPN answers slowly: the placeholders)
+//       npm run shots -- --big     (larger text, like iPhone's Larger Text setting)
 // The pictures go in tests/visual/out/ (not saved in git).
 import {createRequire} from 'node:module';
 import http from 'node:http';
@@ -18,10 +20,10 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP = path.join(HERE, '../../phone-app');
 const OUT = path.join(HERE, 'out');
 const args = process.argv.slice(2);
-const ALL = args.includes('--all'), REDUCE = args.includes('--reduce');
+const ALL = args.includes('--all'), REDUCE = args.includes('--reduce'), SETTINGS = args.includes('--settings'), SLOW = args.includes('--slow'), BIG = args.includes('--big');
 const ONLY = (args[args.indexOf('--only') + 1] || '').split(',').filter(x => args.includes('--only') && x);
-const SIZES = ALL ? [['se', devices['iPhone SE']], ['13', devices['iPhone 13']], ['max', devices['iPhone 15 Pro Max'] || devices['iPhone 14 Pro Max']]]
-  : [['13', devices['iPhone 13']]];
+const SIZES = ALL ? [['se', devices['iPhone SE']], ['13', devices['iPhone 13']], ['max', devices['iPhone 15 Pro Max'] || devices['iPhone 14 Pro Max']],
+  ['wide', {...devices['Desktop Chrome'], viewport: {width: 1280, height: 800}}]] : [['13', devices['iPhone 13']]];
 
 // ---- the app's own files, served the way Netlify would
 const TYPES = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml',
@@ -93,6 +95,7 @@ async function fake(route) {
     return reply(route, map[p] ?? null);
   }
   if (/(^|\.)espn(cdn)?\.com$/.test(u.hostname)) {          // through Node, so it works wherever Node can reach ESPN
+    if (SLOW && /scoreboard|summary/.test(u.pathname)) await new Promise(r => setTimeout(r, 6000));
     try {
       const r = await fetch(u.href), body = Buffer.from(await r.arrayBuffer());
       return route.fulfill({status: r.status, body, headers: {'content-type': r.headers.get('content-type') || 'application/octet-stream', 'access-control-allow-origin': '*'}});
@@ -107,6 +110,7 @@ fs.mkdirSync(OUT, {recursive: true});
 const browser = await chromium.launch();
 for (const [size, device] of SIZES) {
   const ctx = await browser.newContext({...device, deviceScaleFactor: 1, timezoneId: 'America/Chicago', reducedMotion: REDUCE ? 'reduce' : 'no-preference'});
+  if (BIG) await ctx.addInitScript(() => document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.fontSize = '137.5%'; }));
   const page = await ctx.newPage();
   page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|ERR_FAILED|EventSource/.test(m.text())) problems.push(`[${size}] console: ${m.text()}`); });
   page.on('pageerror', e => problems.push(`[${size}] page error: ${e.message}`));
@@ -115,8 +119,10 @@ for (const [size, device] of SIZES) {
   const settle = () => page.waitForTimeout(1600);
   async function check(name, {full = false} = {}) {
     await settle();
-    const r = await page.evaluate(() => ({w: document.documentElement.scrollWidth, vw: innerWidth, xss: !!window.__xss || !!document.querySelector('img[src="x"]')}));
-    if (r.w > r.vw) problems.push(`[${size}] ${name}: the page scrolls sideways (${r.w}px wide in a ${r.vw}px screen)`);
+    const r = await page.evaluate(() => ({w: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, vw: innerWidth,
+      xss: !!window.__xss || !!document.querySelector('img[src="x"]')}));
+    // a page wider than the screen scrolls sideways, or (on a phone) makes the browser zoom out to fit it
+    if (r.w > r.cw || r.vw > r.cw + 1) problems.push(`[${size}] ${name}: the page is wider than the screen (${Math.max(r.w, r.vw)}px in ${r.cw}px)`);
     if (r.xss) problems.push(`[${size}] ${name}: a player's name was read as HTML`);
     if (want(name)) await page.screenshot({path: path.join(OUT, `${size}-${name}.png`), fullPage: full});
   }
@@ -129,6 +135,12 @@ for (const [size, device] of SIZES) {
   await check('01-login');
   await page.fill('#lguser', 'dakota'); await page.fill('#lgpass', 'password'); await page.click('#lgbtn');
   await page.waitForSelector('#app:not(.hide)', {timeout: 20000});
+  if (SLOW) {                                                 // the placeholders, while ESPN is slow
+    await page.evaluate(() => localStorage.setItem('nflpickem.seen.howto.dakota', '1'));
+    await page.waitForTimeout(400); await page.screenshot({path: path.join(OUT, `${size}-slow-picks.png`)});
+    await page.click('#t-live'); await page.waitForTimeout(400); await page.screenshot({path: path.join(OUT, `${size}-slow-live.png`)});
+    await ctx.close(); continue;
+  }
   await page.waitForTimeout(3500);
   await check('02-welcome');
   await tap('[data-howto]'); await page.waitForTimeout(1200);
@@ -138,17 +150,20 @@ for (const [size, device] of SIZES) {
   await check('03-picks-next');
   await check('03-picks-next-full', {full: true});
   // a pick in One at a time: it's saved, and the next game comes up
-  const before = await page.locator('.wzhead.wznav b').first().textContent().catch(() => '');
+  const twoCol = await page.locator('html.duo').count() > 0;
+  const where = () => page.locator(twoCol ? '.drow.on' : '.wzhead.wznav b').first().textContent().catch(() => '');
+  const before = await where();
   expect(await tap('.wzteams .wzteam'), 'One at a time: no team to pick');
   await page.waitForTimeout(1400);
   expect(saved(/^PUT \/leagues\/.+\/picks\//), 'One at a time: the pick was not saved');
-  const after = await page.locator('.wzhead.wznav b').first().textContent().catch(() => '');
+  const after = await where();
   expect(before !== after || /all set/i.test(await page.locator('#allset').textContent()), `One at a time: still on ${before} after picking`);
   await check('03-picked');
   await tap('[data-view=all]');
   await check('04-picks-all-full', {full: true});
-  // a pick in All games, then a game's matchup from the middle of its row
+  // a pick in All games, then a game's matchup from the middle of its row (one-column layout; two columns has its own list)
   const n0 = writes.length;
+  if (!twoCol) {
   await page.locator('#games .card .team:not(.sel)').first().click().catch(() => {});
   await page.waitForTimeout(600);
   expect(writes.length > n0, 'All games: tapping a team did not save a pick');
@@ -157,6 +172,7 @@ for (const [size, device] of SIZES) {
   expect(await page.locator('#sheet:not(.hide)').count() === 1, 'All games: the matchup sheet did not open');
   await check('04-matchup');
   await page.keyboard.press('Escape'); await page.waitForTimeout(500);
+  }
   await tap('#wkprev'); await page.waitForTimeout(1500);
   await tap('#t-score'); await check('05-scorecard');
   await tap('#t-stand'); await page.waitForTimeout(4000); await check('06-standings'); await check('06-standings-full', {full: true});
@@ -177,6 +193,10 @@ for (const [size, device] of SIZES) {
   expect(saved(/^PUT \/settings\/notify$/), 'Emails & notifications: a change did not save itself');
   await tap('[data-setback]'); await page.waitForTimeout(400);
   await tap('[data-open=ranking]'); await check('10-admin-ranking');
+  if (SETTINGS) for (const pg of ['add', 'emails', 'privacy', 'names', 'competition', 'celebrations', 'cfp', 'rules', 'archive', 'leagues', 'activity', 'notify', 'account']) {
+    await tap('[data-setback]'); await page.waitForTimeout(300);
+    await tap(`[data-open=${pg}]`); await check(`14-set-${pg}`, {full: true});
+  }
   await tap('#m-cfp'); await page.waitForTimeout(3000); await check('11-cfp');
   await tap('#c-br'); await page.waitForTimeout(2000); await check('12-cfp-bracket');
   // the mark: back to this week's picks from anywhere

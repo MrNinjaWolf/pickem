@@ -298,7 +298,9 @@ async function picksTree(lg, base, sets) {
   return api('/api/picks', {idToken: await idToken(), league: lg});
 }
 /** Puts downloaded data in place (with changes still waiting to sync on top) and redraws if anything changed. */
+let profilesKnown = false;                            // the player list has come from the database (or was saved on this phone)
 function applyRemote(lg, names, sets, tree, hiddenTree) {
+  if (lg === league && !profilesKnown) { profilesKnown = true; setTimeout(render); }
   const rk = {}, hk = {};
   for (const [w, byP] of Object.entries(tree || {}))
     for (const [p, byG] of Object.entries(byP || {}))
@@ -339,7 +341,7 @@ function pull() {
       const r = applyRemote(lg, new Set(Object.keys(prof || {})), sets, tree.picks, tree.hidden);
       if (!sets.hidePicks && !stream.es && !stream.timer) openStream();
       return r;
-    } catch (e) { syncProblem(e); return 'error'; }
+    } catch (e) { syncProblem(e); if (!profilesKnown) { profilesKnown = true; render(); } return 'error'; }
   });
 }
 
@@ -499,6 +501,7 @@ async function enterLeague(id) {
   closeStream();
   league = id; setLS('league', id); autoView();
   profiles = lsl(id, 'profiles') || []; picks = lsl(id, 'picks') || {}; hidden = lsl(id, 'hidden') || {}; lgSettings = lsl(id, 'settings') || {};
+  profilesKnown = !!lsl(id, 'profiles');
   teamNames = lsl(id, 'names') || {}; archives = lsl(id, 'archive') || {};
   profile = myProfile();
   showScreen('app');
@@ -508,8 +511,9 @@ async function enterLeague(id) {
   games = LS('games.' + wk()) || [];
   render();
   loadCfpSettings();
+  const synced = pull();                               // the league's players and picks, while ESPN's games load
   if (!loadedOnce) { loadedOnce = true; loadLive(); await loadGames(true); } else await loadGames(false);
-  await pull();
+  await synced;
   loadArchives();                                      // the defending champion and the Hall of Champions
   setTimeout(() => { if (league === id && screen === 'app') loadSeason(false); }, 2500);   // earlier weeks' results, for the crown
   if (pushOn === null) currentSub().then(sub => { pushOn = !!sub; if (screen === 'app') renderAllSet(); }).catch(() => {});
@@ -814,8 +818,9 @@ function weekDates() {
   const d = games.map(g => Date.parse(g.date)).filter(x => !isNaN(x));
   if (!d.length) return '';
   const f = t => new Date(t).toLocaleDateString([], {month: 'short', day: 'numeric'});
-  const a = f(Math.min(...d)), b = f(Math.max(...d));
-  return a === b ? a : a + ' \u2013 ' + b;
+  const lo = new Date(Math.min(...d)), hi = new Date(Math.max(...d)), a = f(lo), b = f(hi);
+  if (a === b) return a;                               // "Nov 25–30" in one month, "Nov 29–Dec 3" across two
+  return lo.getMonth() === hi.getMonth() ? a + '\u2013' + hi.getDate() : a + '\u2013' + b;
 }
 function setPeriod(i, dir) {
   if (i < 0 || i >= PERIODS.length || PERIODS[i] === period) return;
@@ -888,7 +893,7 @@ async function loadActivity() {
   try {
     const all = Object.values((await dbCall('GET', cfg.url + '/log')) || {}).filter(e => e && e.t).sort((a, b) => b.t - a.t).slice(0, 40);
     box.innerHTML = all.length ? all.map(e => `<li><small>${esc(new Date(e.t).toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}))}</small>` +
-      `<span>${esc(e.what)}</span></li>`).join('') : '<li class="muted">Nothing yet.</li>';
+      `<span>${esc(e.what)}</span></li>`).join('') : '<li class="muted">No admin changes in the last 6 months.</li>';
   } catch (e) { box.innerHTML = '<li class="muted">Publish the latest database rules to see activity.</li>'; }
 }
 
@@ -1564,6 +1569,10 @@ function showPicksTop() {
 function renderPicks() {
   const anchor = listAnchor(); tapped = null;
   renderHowto(); renderWeekBanner();
+  if (!profile && !profilesKnown) {                    // the player list is still on its way: placeholders, not "you're not on it"
+    $('#viewsw').classList.add('hide'); $('#allset').classList.add('hide'); $('#summary').innerHTML = '';
+    $('#games').innerHTML = skel(6, 'sk-card', 'Loading'); return;
+  }
   if (!profile) {
     $('#viewsw').classList.add('hide'); $('#allset').classList.add('hide');
     $('#summary').innerHTML = isAdmin() ? "Your name isn't on this league's player list yet. Add yourself in <b>Settings > Add a player</b> (tap your picture at the top) to make picks."
@@ -1930,6 +1939,13 @@ function renderStandings() {
 // joining). You (blue) and the leader (orange; the runner-up when you lead) stand out and the rest are gray. Tap or
 // hover (or use the arrow keys) for every player's number at a week; the standings table above has each week's.
 function niceStep(raw) { const p = 10 ** Math.floor(Math.log10(raw || 1)); return [1, 2, 5, 10].map(m => m * p).find(x => x >= raw) || 10 * p; }
+/** The race in words, for screen readers: who leads, and where you are. */
+function raceSay(ranked, me, fmtV, pct) {
+  const val = x => fmtV(pct ? (x.of ? x.score : null) : x.score), first = ranked[0], mi = ranked.findIndex(x => x.p === me);
+  if (!first) return '';
+  const ord = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+  return ` ${esc(first.p)} leads with ${esc(val(first))}.` + (mi > 0 ? ` You're ${ord(mi + 1)} with ${esc(val(ranked[mi]))}.` : mi === 0 ? ' That\'s you.' : '');
+}
 function renderRace(weeks, st, rk) {
   const box = $('#race'), me = myProfile(), pct = rk.mode === 'pct';
   const cols = weeks.map((k, i) => ({k, i})).filter(({k}) => weekGames(k).some(g => g.state === 'post'));
@@ -1960,7 +1976,7 @@ function renderRace(weeks, st, rk) {
   const html = `<div class="wzbox race"><h4>Season race</h4>` +
     `<div class="legend">${you ? '<span><i class="k you"></i>You</span>' : ''}${other ? `<span><i class="k lead"></i>${esc(other.p)}${you && other.p === ranked[1].p && you.p === ranked[0].p ? ' (2nd)' : ' (leader)'}</span>` : ''}` +
     `${series.length > 2 || !you ? '<span><i class="k oth"></i>Everyone else</span>' : ''}</div>` +
-    `<div class="racewrap"><svg viewBox="0 0 ${W} ${H}" tabindex="0" role="img" aria-label="Season race: ${what} by week. Use the left and right arrow keys to read each week.">` +
+    `<div class="racewrap"><svg viewBox="0 0 ${W} ${H}" tabindex="0" role="img" aria-label="Season race: ${what} by week.${raceSay(ranked, me, fmtV, pct)} Use the left and right arrow keys to read each week.">` +
     ticks.map(v => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"></line><text class="ax" x="${L - 6}" y="${y(v) + 3}" text-anchor="end">${pct ? Math.round(v * 100) + '%' : v}</text>`).join('') +
     cols.map(({k}, i) => (i % every === 0 || i === cols.length - 1) && !(i !== cols.length - 1 && cols.length - 1 - i < every)
       ? `<text class="ax" x="${x(i)}" y="${H - 6}" text-anchor="middle">${esc(weekLabel(k))}</text>` : '').join('') +
@@ -2680,7 +2696,7 @@ function fullBracketHtml() {
   const b = who ? (cfp.all || {})[who] : cfp.draft, picks = (b || {}).p || {}, editable = !who && !locked && !!me;
   const sc = C.scoreBracket(br, picks, cfp.s.scoring), n = C.ORDER.filter(k => picks[k]).length;
   let html = '';
-  if (players.length) html += `<div class="chips whos">${(me && !players.includes(me) ? [me] : []).concat(players).map(p =>
+  if (players.length) html += `<div class="chips whos edgy">${(me && !players.includes(me) ? [me] : []).concat(players).map(p =>
     `<button type="button" data-who="${esc(p)}" class="${(who || me) === p ? 'on' : ''}">${esc(p === me ? 'You' : p)}</button>`).join('')}</div>`;
   html += `<div class="cfphead"><h2>${who ? esc(who) + '’s bracket' : me ? 'Your bracket' : 'The bracket'}</h2><div class="cfpbar">` + (locked
     ? `<span class="stat">${sc.pts} <i>points</i></span><span class="stat">${sc.max} <i>max possible</i></span><span class="stat" style="color:var(--green)">${sc.right} <i>right</i></span><span class="stat" style="color:var(--bad)">${sc.wrong} <i>wrong</i></span>`
