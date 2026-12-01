@@ -176,7 +176,13 @@ for (const [size, device] of SIZES) {
   await tap('#wkprev'); await page.waitForTimeout(1500);
   await tap('#t-score'); await check('05-scorecard');
   await tap('#t-stand'); await page.waitForTimeout(4000); await check('06-standings'); await check('06-standings-full', {full: true});
+  await tap('#sttable [data-cmp]'); await check('06-compare');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(500);
+  await tap('#stnote [data-help]'); await check('06-help');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(500);
   await tap('#t-live'); await check('07-live');
+  await tap('#livebox [data-live]'); await check('07-live-game');
+  await tap('#livebox [data-back]'); await page.waitForTimeout(400);
   await tap('#t-picks'); await page.waitForTimeout(800);
   await tap('#wkmid'); await check('08-weeks-sheet');
   await page.keyboard.press('Escape'); await page.waitForTimeout(500);
@@ -185,6 +191,7 @@ for (const [size, device] of SIZES) {
   await tap('[data-setback]'); await page.waitForTimeout(400);
   await tap('[data-open=players]'); await check('10-admin-players');
   await tap('[data-pmenu]'); await check('10-admin-player-menu');
+  await tap('[data-pact=ap]'); await check('10-admin-picks');
   await page.keyboard.press('Escape'); await page.waitForTimeout(400);
   await tap('[data-setback]'); await page.waitForTimeout(400);
   await tap('[data-open=sending]'); await check('10-admin-sending-full', {full: true});
@@ -199,6 +206,8 @@ for (const [size, device] of SIZES) {
   }
   await tap('#m-cfp'); await page.waitForTimeout(3000); await check('11-cfp');
   await tap('#c-br'); await page.waitForTimeout(2000); await check('12-cfp-bracket');
+  await tap('#c-live'); await page.waitForTimeout(2000); await check('12-cfp-live');
+  await tap('#c-lb'); await page.waitForTimeout(1000); await check('12-cfp-standings');
   // the mark: back to this week's picks from anywhere
   await tap('#brandbtn'); await page.waitForTimeout(1200);
   expect(await page.locator('#picks:not(.hide)').count() === 1 && await page.locator('#m-nfl.on').count() === 1, 'The mark did not go back to Picks');

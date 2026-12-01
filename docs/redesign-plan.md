@@ -13,6 +13,31 @@ headers, friendly copy. The redesign is about three things:
 
 It ships in six phases. Each phase can go out to the league on its own.
 
+## Status
+
+All six phases are built on this branch, with every recommendation in [Open decisions](#open-decisions) taken. `npm run
+shots` (see the README) checks every page at four sizes, with Reduce Motion and with larger text.
+
+Where the build differs from the plan:
+
+- **"Back to this week"** is a compact row at the top of Picks and the Scorecard, not a chip in the top bar. The bar
+  has no room for it on a 320 px phone.
+- **On a 320 px phone** (the first iPhone SE), the mark shrinks and the week's dates are trimmed; nothing hides.
+- **The review dots** are 24 px targets, the WCAG 2.2 minimum, rather than 44 px: a week of 16 games has to fit
+  across the screen.
+- **The CSP** still allows inline `style` attributes, because the app's templates set team colors that way. Removing
+  it remains the stretch item.
+- **Rate limits** use Netlify's `rateLimit` config. Netlify's function logs show whether your plan enforces them.
+- **Haptics** need trying on a real iPhone (Safari 18 or later) and an Android phone. The screenshot check can't feel
+  them.
+
+Two bugs found along the way are fixed too:
+
+- **First load.** Straight after logging in, Picks said "Your name isn't on this league's player list yet" until the
+  list arrived. It now shows placeholders, and the league's data loads alongside ESPN's games.
+- **Wide tables.** Hidden screen-reader text in wide tables made the page wider than the phone, which showed with
+  Reduce Motion on.
+
 ## The videos
 
 | # | Creator | Topic | Points made |

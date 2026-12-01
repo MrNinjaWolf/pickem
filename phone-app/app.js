@@ -2334,6 +2334,7 @@ function setMode(m) {
   $('#tabs').classList.toggle('hide', m === 'cfp'); $('#cfptabs').classList.toggle('hide', m !== 'cfp');
   if (m === 'cfp') {
     for (const n of TABS) $('#' + n).classList.add('hide');
+    setPage = null; $('#sethead').classList.add('hide');        // leaving Settings
     const sec = $('#cfp'); sec.classList.remove('hide', 'view'); void sec.offsetWidth; sec.classList.add('view');
     showNet(); renderWeekBanner();
     renderCfp(); loadCfp(false);
