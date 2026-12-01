@@ -95,9 +95,19 @@ async function loadWeek(season, list, i) {
   const j = await espn(`&dates=${season}&seasontype=${p.type}&week=${p.week}`);
   return {i, label: p.label, pre: !!p.pre, key: `${season}-${p.type}-${p.week}`, games: (j.events || []).map(parseGame)};
 }
-/** The week ESPN calls current, plus the weeks either side of it. During the Pro Bowl week that is the
- *  Super Bowl week; in the offseason there is none. */
-async function nearbyWeeks() {
+/** One week's games ('2026-2-13'), from ESPN. Weeks whose games are all final are kept while the function stays warm
+ *  (they can't change), so the widget's season standings don't ask ESPN for every week each time. */
+const finalWeeks = new Map();
+export async function weekGames(key) {
+  if (finalWeeks.has(key)) return finalWeeks.get(key);
+  const [yr, type, week] = key.split('-');
+  const games = ((await espn(`&dates=${yr}&seasontype=${type}&week=${week}`)).events || []).map(parseGame);
+  if (games.length && games.every(g => g.state === 'post')) finalWeeks.set(key, games);
+  return games;
+}
+/** The week ESPN calls current (marked cur: true), plus the weeks either side of it. During the Pro Bowl week that
+ *  is the Super Bowl week; in the offseason there is none. */
+export async function nearbyWeeks() {
   const j = await espn('');
   const season = (j.season && j.season.year) || new Date(now()).getFullYear();
   const st = j.season && j.season.type, type = (st && typeof st === 'object' ? st.type : st) || 2;
@@ -114,7 +124,7 @@ async function nearbyWeeks() {
   }
   const out = [];
   if (i > 0) out.push(await loadWeek(season, list, i - 1));
-  out.push(cur);
+  out.push({...cur, cur: true});
   if (i < list.length - 1) out.push(await loadWeek(season, list, i + 1));
   return out;
 }

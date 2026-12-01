@@ -12,9 +12,11 @@ A web app for weekly NFL picks, plus a College Football Playoff page. Netlify pu
 - `phone-app/pickem-core.js`: the logic the app and the server share, so they always agree (the weeks of a
   season, reading ESPN's games, standings and their ranking, which picks to show while picks are hidden).
 - `phone-app/cfp-core.js`: the College Football Playoff bracket, also shared with the server.
-- `netlify/functions/`: the server side (emails, notifications, admin tools, `/api/picks`, `/api/config`).
+- `netlify/functions/`: the server side (emails, notifications, admin tools, `/api/picks`, `/api/config`, `/api/widget`).
 - `database.rules.json`: the database's security rules. `tests/`: the tests (see Tests below).
 - `docs/redesign-plan.md`: the plan behind the current look, from seven videos on app polish.
+- `widget/`: the iPhone Home Screen and Lock Screen widget (a [Scriptable](https://scriptable.app) script) and its
+  setup steps; it reads `/api/widget` (`netlify/functions/widget.mjs`).
 
 ## How access works
 
