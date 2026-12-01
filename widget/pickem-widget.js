@@ -14,7 +14,8 @@
 //   week    the week's standings                       season  the season standings
 //   picks   your picks still to make, with countdowns  chase   the players just above and below you, and who to root for
 //   auto    whichever of those matters most right now
-// Add a league after a comma to show another league ("season, family").
+// Add a league after a comma to show another league ("season, family"), and "plain" to leave out the team logos
+// (on the Clear and Tinted Home Screens iOS draws pictures as flat white or gray shapes): "live, plain".
 //
 // Sizes: small, medium and large Home Screen widgets, and the Lock Screen's circular, rectangular and inline ones.
 // Tapping the widget opens Pick'Em.
@@ -29,6 +30,7 @@ if (!fm.fileExists(DIR)) fm.createDirectory(DIR, true);
 const C = {
   bg: new Color('#060d1a'), bg2: new Color('#0f1726'), card: new Color('#16213a'),
   text: new Color('#f1f5fc'), muted: new Color('#a7b2c5'), dim: new Color('#6b7890'),
+  edge: new Color('#a7b2c5', 0.4),
   red: new Color('#e23532'), win: new Color('#34c759'), loss: new Color('#ff5a52'), gold: new Color('#f5c542'), live: new Color('#ff3b30'),
 };
 
@@ -104,8 +106,9 @@ async function getStats(auth, league) {
 }
 
 const hash = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
+let PLAIN = false;                                 // "plain" in the Parameter: no team logos (see readParam)
 async function logo(url) {
-  if (!url) return null;
+  if (!url || PLAIN) return null;
   const f = fm.joinPath(DIR, 'logo-' + hash(url) + '.png');
   if (fm.fileExists(f)) return fm.readImage(f);
   try { const img = await new Request(url).loadImage(); fm.writeImage(f, img); return img; } catch (e) { return null; }
@@ -375,13 +378,15 @@ const STATUS_COLOR = {win: () => C.win, winning: () => C.win, loss: () => C.loss
 async function scoreBug(stack, g, width, size) {
   const b = col(stack, 1);
   b.size = new Size(width, 0);
-  b.backgroundColor = C.card; b.cornerRadius = 9; b.setPadding(5, 7, 5, 7);
+  // an outline, not a fill: iOS's Clear and Tinted Home Screens paint every fill solid white, hiding the text on it
+  b.borderWidth = 1; b.borderColor = C.edge; b.cornerRadius = 9; b.setPadding(5, 7, 5, 7);
   const lead = g.state === 'pre' ? null : g.away.score > g.home.score ? 'away' : g.home.score > g.away.score ? 'home' : null;
   for (const side of ['away', 'home']) {
     const t = g[side], r = row(b, 4), mine = g.pick === t.abbr;
     const img = await logo(t.logo);
     if (img) { const i = r.addImage(img); i.imageSize = new Size(size + 3, size + 3); }
     txt(r, t.abbr, size, mine ? C.gold : C.text, mine ? 'heavy' : 'semibold');
+    if (mine) txt(r, '\u25CF', size - 6, C.gold);              // your pick, marked by more than its color
     r.addSpacer();
     if (g.state !== 'pre') txt(r, t.score, size, lead && lead !== side ? C.muted : C.text, 'heavy');
   }
@@ -414,7 +419,8 @@ async function livePage(d, fam, stale) {
 
 function tableRow(t, cells, me, fs) {
   const r = row(t, 6);
-  if (me) { r.backgroundColor = C.card; r.cornerRadius = 6; r.setPadding(2, 4, 2, 4); } else r.setPadding(2, 4, 2, 4);
+  if (me) { r.borderWidth = 1; r.borderColor = C.edge; r.cornerRadius = 6; }      // outlined, not filled (see scoreBug)
+  r.setPadding(2, 4, 2, 4);
   for (const [v, color, weight, width, right] of cells) {
     if (v === null) { r.addSpacer(); continue; }
     const cell = r.addStack(); if (width) cell.size = new Size(width, 0);
@@ -694,7 +700,7 @@ async function menu(auth) {
     a.title = 'Pages';
     a.message = 'Each widget shows one page. Long-press the widget, tap Edit Widget, and type the page in Parameter:\n\n' +
       PAGES.map(p => `${p}: ${PAGE_NAMES[p]}`).join('\n') +
-      '\n\nAdd a league after a comma, e.g. "season, family". To swipe between pages, add several widgets of the same size and drag one on top of another to make a Smart Stack.';
+      '\n\nAdd a league after a comma, e.g. "season, family". Add "plain" to leave out team logos (for the Clear and Tinted Home Screen styles), e.g. "live, plain". To swipe between pages, add several widgets of the same size and drag one on top of another to make a Smart Stack.';
     a.addAction('OK'); await a.presentAlert();
     return menu(auth);
   }
@@ -717,14 +723,16 @@ async function menu(auth) {
 
 /** The widget's Parameter: a page name and/or a league, in either order, separated by a comma. */
 function readParam(text) {
-  let page = 'home', league = '';
+  let page = 'home', league = '', plain = false;
   for (const bit of String(text || '').split(',').map(x => x.trim()).filter(Boolean)) {
-    if (PAGES.includes(bit.toLowerCase())) page = bit.toLowerCase(); else league = bit;
+    const b = bit.toLowerCase();
+    if (PAGES.includes(b)) page = b; else if (b === 'plain' || b === 'nologos') plain = true; else league = bit;
   }
-  return {page, league};
+  return {page, league, plain};
 }
 
 const param = readParam(args.widgetParameter);
+PLAIN = param.plain;
 let auth = loadAuth();
 if (config.runsInWidget || config.runsInAccessoryWidget) {
   const w = auth ? await render(auth, config.widgetFamily, param.league || auth.league, param.page)

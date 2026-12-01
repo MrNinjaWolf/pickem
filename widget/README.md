@@ -34,7 +34,12 @@ iOS can also turn to the most useful one by itself (Smart Rotate).
 - **Auto:** My picks when a lock is under two days away, Scores while games are on, Week standings for three days
   after the week's last game, otherwise Season standings. Handy if you only want one widget.
 
-To show another league, add it after a comma: `season, family`. The Lock Screen widgets follow the page too (for
+To show another league, add it after a comma: `season, family`. Add `plain` to leave out the team logos: `live, plain`.
+
+**Clear and Tinted Home Screens (Liquid Glass):** iOS removes the widget's background and draws everything in one
+color, so the widget uses outlines rather than filled boxes (a fill would turn solid white and hide its text), and
+marks your pick with ● as well as gold. iOS draws pictures in those styles as flat white or gray shapes; `plain`
+leaves the logos off if that looks busy. The Lock Screen widgets follow the page too (for
 example `live` shows your live games' scores, `chase` the gap to the player above you and who to root for).
 
 Tapping the widget opens Pick'Em. While games are being played it asks to refresh every 5 minutes, otherwise by the
