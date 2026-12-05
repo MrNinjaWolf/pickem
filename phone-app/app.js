@@ -118,9 +118,18 @@ function checkDuo() {
 }                        // 'nfl' or 'cfp' (the College Football Playoff page); the app always opens on NFL
 let season = now.getMonth() < 2 ? now.getFullYear() - 1 : now.getFullYear();
 let period = null;
-usePeriods(LS('cal.' + season) || periodsFrom(null, season));
-period = PERIODS.find(p => p.type === 2) || PERIODS[0];
 let offseason = false;
+// The app opens on the week ESPN gave as the current one last time (saved below in loadGames), so that week's saved
+// games and picks show straight away; after a couple of days, on the week the saved calendar says is being played.
+// ESPN's answer then confirms it.
+{
+  const cw = LS('curwk'), fresh = cw && Date.now() - cw.t < 2 * 86400e3;
+  if (fresh && cw.off && LS('cal.' + cw.season)) { season = cw.season; offseason = true; }
+  usePeriods(LS('cal.' + season) || periodsFrom(null, season));
+  const saved = fresh && cw.season === season && PERIODS.find(p => p.type === cw.type && p.week === cw.week);
+  const onNow = PERIODS.find(p => p.end && p.end > Date.now());
+  period = saved || onNow || PERIODS.find(p => p.type === 2) || PERIODS[0];
+}
 let games = [];
 let lastFetch = 0, wasComplete = false, lastKey = null;
 
@@ -155,10 +164,17 @@ function toast(msg, team, action) {
 const teamIn = (gid, abbr) => { const g = games.find(x => x.id === gid); return g ? (g.away.abbr === abbr ? g.away : g.home.abbr === abbr ? g.home : null) : null; };
 // Connection problems show as a banner (everything else updates by itself, so there's no status line).
 const net = {games: false, sync: false, cfp: false};
+/** What's waiting in the outbox, in words: "your pick", "your 3 picks" or "your 2 changes". */
+function waitingWords(ops) {
+  const pk = new Set(ops.filter(o => o.path.startsWith('/picks/')).map(o => o.path));
+  if (pk.size && pk.size === new Set(ops.map(o => o.path)).size) return pk.size === 1 ? 'your pick' : `your ${pk.size} picks`;
+  return ops.length === 1 ? 'your change' : `your ${ops.length} changes`;
+}
 function showNet() {
-  const bar = $('#netbar'), waiting = league ? outbox(league).length : 0;
-  const msg = net.sync ? (waiting ? `You're offline. ${waiting} change${waiting === 1 ? '' : 's'} will be saved when you're back online.`
-      : "Can't reach your league right now. Showing what's saved on this phone.")
+  const bar = $('#netbar'), ops = league ? outbox(league) : [], off = navigator.onLine === false;
+  const msg = ops.length && (net.sync || off) ? `You're offline. ${waitingWords(ops).replace(/^./, c => c.toUpperCase())} will be saved when you're back online.`
+    : off && screen === 'app' ? "You're offline. Picks you make now are kept on this phone and saved when you're back online."
+    : net.sync ? "Can't reach your league right now. Showing what's saved on this phone."
     : mode === 'cfp' && net.cfp ? "Can't reach ESPN right now, so this may be out of date."
     : mode === 'nfl' && net.games ? "Can't reach ESPN right now, so scores may be out of date." : '';
   bar.classList.toggle('hide', !msg);
@@ -188,10 +204,18 @@ async function signIn(user, pass) {
 async function idToken(force) {
   if (!auth) throw new AuthError('TOKEN_EXPIRED');
   if (force || Date.now() > auth.exp - 120000) {
-    const j = await authPost('https://securetoken.googleapis.com/v1/token?key=' + encodeURIComponent(cfg.key),
-      {grant_type: 'refresh_token', refresh_token: auth.refresh}, true);
-    auth = {user: auth.user, refresh: j.refresh_token || auth.refresh, id: j.id_token, exp: Date.now() + (+j.expires_in || 3600) * 1000};
-    setLS('auth', auth);
+    // Requests made at the same moment (opening the app starts several) share one refresh
+    if (!idToken.busy) {
+      const was = auth;
+      idToken.busy = authPost('https://securetoken.googleapis.com/v1/token?key=' + encodeURIComponent(cfg.key),
+        {grant_type: 'refresh_token', refresh_token: was.refresh}, true).then(j => {
+        if (auth !== was) return;                      // logged out (or someone else logged in) meanwhile
+        auth = {user: was.user, refresh: j.refresh_token || was.refresh, id: j.id_token, exp: Date.now() + (+j.expires_in || 3600) * 1000};
+        setLS('auth', auth);
+      }).finally(() => { idToken.busy = null; });
+    }
+    await idToken.busy;
+    if (!auth) throw new AuthError('TOKEN_EXPIRED');
   }
   return auth.id;
 }
@@ -279,17 +303,24 @@ function syncSend(method, path, body) {
  *  it, and would otherwise put the old pick back on screen until the next download. */
 const sentRecently = {};
 const recentOps = lg => (sentRecently[lg] = (sentRecently[lg] || []).filter(x => Date.now() - x.t < 15000));
-/** Sends queued changes in order. Offline: throws and keeps them. A change the database refuses is dropped. */
+/** Sends queued changes in order. Offline: throws and keeps them. A change the database refuses is dropped. Changes
+ *  that had to wait (the phone was offline) get a message once they're in, so you know they made it. */
+const waited = new Set();                             // leagues with changes that couldn't be sent at the first try
 async function sendOutbox(lg) {
+  const sent = [];
   for (let ob = outbox(lg); ob.length; ob = outbox(lg)) {
     const op = ob[0];
-    try { await dbCall(op.method, cfg.url + '/leagues/' + encodeURIComponent(lg) + op.path, op.body); recentOps(lg).push({op, t: Date.now()}); }
+    try { await dbCall(op.method, cfg.url + '/leagues/' + encodeURIComponent(lg) + op.path, op.body); recentOps(lg).push({op, t: Date.now()}); sent.push(op); }
     catch (e) {
-      if (e.status !== 400 && e.status !== 401 && e.status !== 403) throw e;
+      if (e.status !== 400 && e.status !== 401 && e.status !== 403) { if (!e.fatal) waited.add(lg); throw e; }
       toast("A change couldn't be saved, so it was undone");
       setTimeout(pull, 0);                          // reload the real data once this finishes
     }
     setOutbox(lg, outbox(lg).slice(1));
+  }
+  if (waited.delete(lg) && sent.length && lg === league) {
+    const w = waitingWords(sent);
+    toast(`Back online. ${w.replace(/^./, c => c.toUpperCase())} ${/^your (pick|change)$/.test(w) ? 'is' : 'are'} saved.`);
   }
 }
 /** Applies a queued change to downloaded data, so a tap made during a download does not flicker away. */
@@ -427,6 +458,20 @@ function showScreen(s) {
 /** The database URL and API key come from the site's Netlify settings (/api/config), else from the last
  *  copy saved on this device. */
 let vapidKey = LS('vapid') || '';                   // public key for phone notifications (from /api/config)
+let deployCtx = LS('ctx') || '';                    // Netlify's deploy context (from /api/config): 'production' is the live site
+const testCopy = () => !!deployCtx && deployCtx !== 'production';
+/** A deploy preview or branch deploy says so at the top of every screen, with the database it saves to, so a test
+ *  copy is never mistaken for the live app (and it's plain when a test copy is still pointed at the live league). */
+function showTestBar() {
+  const el = $('#testbar');
+  el.classList.toggle('hide', !testCopy());
+  if (testCopy()) {
+    let db = '';
+    try { db = new URL(cfg.url).hostname.split('.')[0]; } catch (e) { /* no database yet */ }
+    el.textContent = 'Test copy' + (db ? ' \u00B7 saves to ' + db : '');
+  }
+  measureHeader(); setTitle();
+}
 async function ensureConfig() {
   try {
     const r = await fetch('/api/config', {cache: 'no-store'});
@@ -435,6 +480,7 @@ async function ensureConfig() {
       if (j.databaseUrl && j.apiKey) { cfg = {url: String(j.databaseUrl).trim().replace(/\/+$/, ''), key: String(j.apiKey).trim()}; setLS('cfg', cfg); }
       if (j.vapidPublicKey) { vapidKey = j.vapidPublicKey; setLS('vapid', vapidKey); }
       if (typeof j.admin === 'string') { firstAdmin = j.admin; setLS('admin', firstAdmin); }
+      if (typeof j.context === 'string') { deployCtx = j.context; setLS('ctx', deployCtx); showTestBar(); }
     }
   } catch (e) { /* offline: use the saved copy */ }
   return !!(cfg.url && cfg.key);
@@ -449,7 +495,8 @@ function clearLocalData() {
   leagues = []; league = ''; setLS('leagues', null); setLS('league', null);
 }
 async function manualLogout() {
-  if (league && outbox(league).length && !confirm("Some of your picks haven't been saved yet (you're offline). Log out anyway and lose them?")) return;
+  if (((league && outbox(league).length) || LS(cfpPendingKey())) && !confirm("Some of your picks haven't been saved yet (you're offline). Log out anyway and lose them?")) return;
+  setLS(cfpPendingKey(), null);
   try {                                              // so the next person on this phone doesn't get your notifications
     const sub = await currentSub();
     if (sub && auth) {
@@ -495,6 +542,22 @@ async function afterLogin() {
 }
 let needEmail = false;
 let checking = false;
+/** Opening the app with a saved login: the leagues this login can see may have changed since it was last open (and the
+ *  login may have been made an administrator). Checked while the saved copy is already on screen. */
+async function refreshAccess() {
+  if (auth.user === firstAdmin && !claims().admin) await idToken(true).catch(() => {});   // marked since this login was saved?
+  let now2;
+  try { now2 = await fetchLeagues(); }
+  catch (e) {
+    if (e.fatal) logout('Your session ended. Please log in again.');
+    return;                                          // offline: carry on with the saved list of databases
+  }
+  const was = leagues.join('|');
+  leagues = now2; setLS('leagues', now2);
+  if (screen !== 'app' || now2.join('|') === was) return;
+  if (!now2.length) showNoAccess();
+  else if (!now2.includes(league)) { toast('Your access to "' + league + '" was removed'); await enterLeague(now2[0]); }
+}
 async function recheckAccess() {                    // a request was refused: has the tag been removed?
   if (checking || screen !== 'app') return;
   checking = true;
@@ -555,6 +618,7 @@ async function goOffseason(yr, cal) {
   season = yr; offseason = true;
   usePeriods(list); setLS('cal.' + season, PERIODS);
   period = PERIODS[PERIODS.length - 1];
+  setLS('curwk', {season, type: period.type, week: period.week, off: true, t: Date.now()});
   updateHeader();
   return loadGames(false);
 }
@@ -579,6 +643,7 @@ async function loadGames(initial) {
       usePeriods(periodsFrom(cal, season)); setLS('cal.' + season, PERIODS);
       const p = PERIODS.find(x => x.type === type && x.week === week);
       period = p || PERIODS.find(x => order(x) > type * 100 + week) || PERIODS[PERIODS.length - 1];
+      setLS('curwk', {season, type: period.type, week: period.week, t: Date.now()});
       updateHeader();
       if (!p) return loadGames(false);          // a week that isn't picked (the Pro Bowl): show the next one
     } else if (asked !== period) {
@@ -814,7 +879,7 @@ function setTitle() {
   const t = curTab(), names = {live: 'Live', picks: 'Picks', score: 'Scorecard', stand: 'Standings', prof: 'Settings', admin: 'Settings'};
   const parts = screen !== 'app' ? [] : mode === 'cfp' ? [({live: 'Live', top: 'Top 25', br: 'Bracket', lb: 'Standings'}[cfp.tab] || ''), 'CFP']
     : [t === 'picks' || t === 'score' ? period.label : '', names[t] || ''];
-  document.title = [...parts.filter(Boolean), "Pick'Em"].join(' \u00B7 ');
+  document.title = (testCopy() ? 'TEST \u00B7 ' : '') + [...parts.filter(Boolean), "Pick'Em"].join(' \u00B7 ');
 }
 /** The mark: back to this week's picks, from anywhere. */
 function goHome() {
@@ -905,6 +970,100 @@ async function loadActivity() {
     box.innerHTML = all.length ? all.map(e => `<li><small>${esc(new Date(e.t).toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}))}</small>` +
       `<span>${esc(e.what)}</span></li>`).join('') : '<li class="muted">No admin changes in the last 6 months.</li>';
   } catch (e) { box.innerHTML = '<li class="muted">Publish the latest database rules to see activity.</li>'; }
+}
+
+// ---------------------------------------------------------------- administrator: backups
+// The scheduled job saves a copy of every league once a day and keeps them for 30 days (netlify/functions/lib/backup.mjs).
+// The list comes from /backupIndex (administrators can read it); restoring goes through the server.
+let backups = null;                                   // /backupIndex, or 'rules' (the rules are out of date), 'offline'
+const backupList = () => backups && typeof backups === 'object' ? Object.entries(backups).filter(([, e]) => e && e.t).sort((a, b) => b[1].t - a[1].t) : [];
+const ago = t => {
+  const d = Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 86400e3);
+  return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d + ' days ago';
+};
+const bkWhen = t => {
+  const d = new Date(t), a = ago(t), time = d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+  return a === 'today' || a === 'yesterday' ? `${a.replace(/^./, c => c.toUpperCase())}, ${time}` : `${d.toLocaleDateString([], {weekday: 'short', month: 'short', day: 'numeric'})}, ${time}`;
+};
+const bkWho = e => e.by === 'auto' ? 'Daily copy' : e.by !== 'restore' ? 'Saved by ' + e.by
+  : e.before && e.before.lg ? `Saved before ${e.before.lg} was restored to ${bkWhen(Date.parse(e.before.from)).replace(/^(Today|Yesterday)/, s => s.toLowerCase())}` : 'Saved before a restore';
+const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
+const picksNow = () => Object.keys(picks).length + Object.keys(hidden).length;   // with pick privacy on, some are hidden
+async function loadBackups() {
+  if (!isAdmin()) return;
+  try { backups = (await dbCall('GET', cfg.url + '/backupIndex')) || {}; }
+  catch (e) { backups = e.status === 401 || e.status === 403 ? 'rules' : 'offline'; }
+  renderBackups(); renderSetValues();
+}
+function renderBackups() {
+  const box = $('#bklist'), st = $('#bkstate'), list = backupList(), nowPicks = picksNow();
+  $('#bknow').classList.toggle('hide', backups === 'rules');
+  if (backups === 'rules' || backups === 'offline' || backups === null) {
+    st.textContent = backups === 'rules' ? 'Install the latest database rules (Settings > Database rules) to turn on backups.'
+      : backups === 'offline' ? "Can't check the backups right now." : 'Checking…';
+    box.innerHTML = ''; return;
+  }
+  st.textContent = 'A copy of every league is saved once a day and kept for 30 days.' + (list.length ? '' : ' The first one is saved within a day, or tap Back up now.');
+  box.innerHTML = list.map(([id, e]) => {
+    const L = (e.leagues || {})[league], d = L ? L.picks - nowPicks : 0;
+    const detail = L ? `${plural(L.players, 'player')} · ${plural(L.picks, 'pick')}${d ? ` (${Math.abs(d).toLocaleString()} ${d < 0 ? 'fewer' : 'more'} than now)` : ''}`
+      : `${esc(league)} wasn't in this copy`;
+    return `<li><div class="bkwhat"><b>${esc(bkWhen(e.t))}</b><span>${esc(bkWho(e))}</span><small>${L ? esc(detail) : detail}</small></div>` +
+      `<button type="button" class="btn alt" data-bkrestore="${esc(id)}"${L ? '' : ' disabled'}>Restore</button>` +
+      `<button type="button" class="iconbtn" data-bkdl="${esc(id)}" aria-label="Download the copy from ${esc(bkWhen(e.t))}">${ic('download')}</button></li>`;
+  }).join('');
+}
+async function backupNow() {
+  const b = $('#bknow'), m = $('#bkmsg');
+  b.disabled = true; m.classList.remove('ok'); m.textContent = 'Saving a copy…';
+  try {
+    await api('/api/admin-backup', {idToken: await idToken(), action: 'now'});
+    m.classList.add('ok'); m.textContent = 'Saved. Every league is in it.';
+    await loadBackups();
+  } catch (e) { m.textContent = e.message; }
+  b.disabled = false;
+}
+function askRestore(id) {
+  const e = (backups || {})[id], L = e && (e.leagues || {})[league];
+  if (!L) return;
+  const lost = picksNow() - L.picks;
+  openSheet('Restore this copy?', `<div class="bkask"><p><b>${esc(league)}</b> goes back to how it was <b>${esc(bkWhen(e.t).replace(/^(Today|Yesterday)/, s => s.toLowerCase()))}</b>: ` +
+    `its players, picks, settings, team names, season archive and CFP brackets. Anything changed since then is undone` +
+    (lost > 0 ? `, including ${plural(lost, 'pick')} made since` : '') + `. Other leagues aren't touched.</p>` +
+    `<p class="muted">A copy of everything as it is now is saved first, so you can undo this by restoring that copy.</p>` +
+    `<div class="row"><button type="button" class="btn danger" data-bkgo="${esc(id)}">Restore</button><button type="button" class="btn alt" data-bkno>Cancel</button></div>` +
+    `<div class="err" id="bkgomsg" role="status"></div></div>`);
+}
+async function restoreBackup(id, btn) {
+  const m = $('#bkgomsg');
+  btn.disabled = true; m.classList.remove('ok'); m.textContent = 'Restoring…';
+  try {
+    await api('/api/admin-backup', {idToken: await idToken(), action: 'restore', id, league});
+    closeSheet();
+    toast(`Restored ${league} to ${bkWhen(backups[id].t).replace(/^(Today|Yesterday)/, s => s.toLowerCase())}`);
+    adminRefreshAfterRestore();
+  } catch (e) { m.textContent = e.message; btn.disabled = false; }
+}
+/** After a restore: the league's players, picks and settings from the database again, brackets next time they show. */
+function adminRefreshAfterRestore() {
+  if (streaming()) closeStream();                     // reopened by pull(), with the restored picks
+  pull().then(() => { renderAdmin(); renderSetValues(); });
+  cfp.at = 0; cfp.mine = null;
+  loadArchives(); loadBackups(); loadActivity();
+}
+async function downloadBackup(id, btn) {
+  const m = $('#bkmsg');
+  btn.disabled = true; m.classList.remove('ok'); m.textContent = 'Downloading…';
+  try {
+    const copy = await dbCall('GET', cfg.url + '/backups/' + encodeURIComponent(id));
+    if (!copy) throw new Error('That copy is no longer there.');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify({savedAt: new Date(copy.t).toISOString(), ...copy.data}, null, 1)], {type: 'application/json'}));
+    a.download = `pickem-backup-${id.replace(/[^\dT]/g, '').replace('T', '-')}.json`;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    m.classList.add('ok'); m.textContent = 'Downloaded. Keep it somewhere safe: it has every league and player emails.';
+  } catch (e) { m.textContent = e.status === 401 || e.status === 403 ? 'Install the latest database rules first.' : friendly(e); }
+  btn.disabled = false;
 }
 
 // ---------------------------------------------------------------- administrator: databases and renaming
@@ -1073,6 +1232,8 @@ function adminPick(gid, abbr) {
   adminLog(abbr ? `Picked ${abbr} for ${name}: ${game}, ${label}` : `Cleared ${name}'s pick for ${game}, ${label}`);
 }
 $('#sheetbody').addEventListener('click', e => {
+  const go = e.target.closest('[data-bkgo]'); if (go) { if (!go.disabled) restoreBackup(go.dataset.bkgo, go); return; }
+  if (e.target.closest('[data-bkno]')) { closeSheet(); return; }
   const t = e.target.closest('[data-apt]'); if (t) { adminPick(t.dataset.apg, t.dataset.apt); return; }
   const c = e.target.closest('[data-apclr]'); if (c) adminPick(c.dataset.apclr, null);
 });
@@ -1188,11 +1349,11 @@ async function checkRules(install) {
     const j = await api('/api/admin-rules', {idToken: await idToken(), install: !!install});
     m.classList.toggle('ok', j.upToDate); rulesState = !!j.upToDate;
     m.textContent = j.upToDate ? (install ? 'Installed. Your database rules are up to date.' : 'Up to date.')
-      : 'Out of date: some features (emails, activity, pick locking, notifications, pick privacy) need the latest rules. Tap Install.';
+      : 'Out of date: some features (emails, activity, pick locking, notifications, pick privacy, backups) need the latest rules. Tap Install.';
     b.classList.toggle('alt', j.upToDate);
     if (install && j.upToDate) {
       await idToken(true).catch(() => {});             // pick up the administrator mark the install gave this login
-      loadEmails(); loadMailLog(); loadNotifySettings(); loadActivity();
+      loadEmails(); loadMailLog(); loadNotifySettings(); loadActivity(); loadBackups();
     }
   } catch (e) { m.textContent = e.message; }
   b.disabled = false;
@@ -2298,7 +2459,7 @@ function showTab(t) {
   if (t === 'stand') { standArrive = true; setTimeout(standArrival); }
   if (t !== 'prof' && t !== 'admin') $('#' + t).setAttribute('tabindex', '-1');
   if (t === 'stand') { loadSeason(false); loadArchives(); }
-  if (t === 'admin') { if (!$('#nupass').value) $('#nupass').value = newPassword(); renderAdmin(); loadCfpAdmin(); loadArchives(); checkRules(false); loadEmails(); loadMailLog(); loadNotifySettings(); loadActivity(); if (Date.now() - live.at > 60000) loadLive(); }
+  if (t === 'admin') { if (!$('#nupass').value) $('#nupass').value = newPassword(); renderAdmin(); loadCfpAdmin(); loadArchives(); checkRules(false); loadEmails(); loadMailLog(); loadNotifySettings(); loadActivity(); loadBackups(); if (Date.now() - live.at > 60000) loadLive(); }
   if (t === 'live') { renderLive(); if (Date.now() - live.at > 15000) loadLive(); if (liveGame) loadGameSummary(liveGame); }
 }
 /** Scrolls up to the top of the page's content. */
@@ -2318,7 +2479,7 @@ const CFP_DEFAULTS = {on: true, scoring: 'A', remind: true, rounds: true};
 const cfp = {tab: 'top', chosen: false, season: 0, polls: null, br: null, mine: null, all: null, draft: null,
   sub: null, focus: null, back: null, skipped: new Set(), who: null,          // Bracket tab: Pick / Full bracket, the game shown, whose bracket
   proj: {polls: {}, type: null, week: 0, latest: 0, confs: null, leaders: null},   // projected bracket, by ranking week
-  s: {...CFP_DEFAULTS}, at: 0, busy: false, saveMsg: '', saveTimer: null};
+  s: {...CFP_DEFAULTS}, at: 0, busy: false, saveMsg: '', saveTimer: null, waited: false};
 let K = null;                                        // cfp-core.js, loaded the first time the CFP page opens
 const cfpCore = async () => K || (K = await import('./cfp-core.js'));
 const cfpLocked = () => !!(cfp.br && cfp.br.lock && Date.now() >= cfp.br.lock);
@@ -2388,7 +2549,9 @@ async function loadBrackets() {
   const me = myProfile();
   if (me && !cfp.saveTimer) {
     try { cfp.mine = await dbCall('GET', bracketUrl(me)); } catch (e) { /* keep what we have */ }
-    cfp.draft = {p: {...((cfp.mine || {}).p || {})}, tb: (cfp.mine || {}).tb};
+    const pend = LS(cfpPendingKey()), waiting = pend && pend.lg === league && pend.season === cfp.season && pend.name === me;
+    if (!cfp.saveTimer) cfp.draft = waiting ? {p: {...pend.p}, tb: pend.tb} : {p: {...((cfp.mine || {}).p || {})}, tb: (cfp.mine || {}).tb};
+    if (waiting) saveCfp();                          // a change made offline: send it now
   }
   cfp.all = null;
   if (cfpLocked()) { try { cfp.all = (await dbCall('GET', bracketUrl())) || {}; } catch (e) { cfp.all = null; } }
@@ -2857,21 +3020,50 @@ function champFx(id) {
   setTimeout(() => celebrate({logo: t.logo, icon: '\u{1F3C6}', title: `${t.name} it is!`, colors: [t.color, t.alt].filter(Boolean),
     text: `Your national champion pick. ${(cfp.draft && typeof cfp.draft.tb === 'number') ? 'Your bracket is set.' : 'Last step: the tiebreaker.'}`}), 350);
 }
+// A bracket change is kept on the phone until the database has it, so a bracket made offline (or with the app closed
+// before it saved) isn't lost: it's sent when the phone is back online, and the bracket shows it meanwhile.
+const cfpPendingKey = () => 'cfpPending.' + (auth ? auth.user : '');
 function saveCfpSoon() {
+  const me = myProfile(), d = cfp.draft;
+  if (me && d) keepLS(cfpPendingKey(), {lg: league, season: cfp.season, name: me, p: {...d.p}, ...(typeof d.tb === 'number' ? {tb: d.tb} : {})});
   clearTimeout(cfp.saveTimer); cfp.saveMsg = 'Saving…';
   cfp.saveTimer = setTimeout(saveCfp, 500);
 }
+/** Sends the bracket waiting on this phone: 'saved', 'refused' (locked, or not open yet), 'offline', or '' if nothing
+ *  was waiting. */
+function sendCfpPending() {
+  if (sendCfpPending.busy) { sendCfpPending.again = true; return sendCfpPending.busy; }
+  sendCfpPending.busy = (async () => {
+    let res = '';
+    for (let pend = LS(cfpPendingKey()); pend && auth && cfg.url; pend = LS(cfpPendingKey())) {
+      const url = `${cfg.url}/cfp/${pend.season}/brackets/${encodeURIComponent(pend.lg)}/${encodeURIComponent(pend.name)}`;
+      const done = () => { if (JSON.stringify(LS(cfpPendingKey())) === JSON.stringify(pend)) setLS(cfpPendingKey(), null); };
+      try {
+        if (!Object.keys(pend.p || {}).length) await dbCall('DELETE', url);
+        else await dbCall('PUT', url, {p: pend.p, t: Date.now(), ...(typeof pend.tb === 'number' ? {tb: pend.tb} : {})});
+        done(); res = 'saved';
+        if (pend.lg === league && pend.season === cfp.season && pend.name === myProfile()) cfp.mine = {p: pend.p, tb: pend.tb};
+      } catch (e) {
+        if (e.status === 400 || e.status === 401 || e.status === 403) { done(); res = 'refused'; continue; }
+        return 'offline';                            // kept for later (a login that has ended is dealt with elsewhere)
+      }
+    }
+    return res;
+  })().finally(() => {
+    sendCfpPending.busy = null;
+    if (sendCfpPending.again) { sendCfpPending.again = false; if (LS(cfpPendingKey())) sendCfpPending(); }
+  });
+  return sendCfpPending.busy;
+}
 async function saveCfp() {
-  const me = myProfile(), d = cfp.draft;
-  cfp.saveTimer = null;
-  if (!me || !d) return;
-  try {
-    if (!Object.keys(d.p).length) await dbCall('DELETE', bracketUrl(me));
-    else await dbCall('PUT', bracketUrl(me), {p: d.p, t: Date.now(), ...(typeof d.tb === 'number' ? {tb: d.tb} : {})});
-    cfp.mine = {...d}; cfp.saveMsg = 'Saved.';
-  } catch (e) {
-    cfp.saveMsg = e.status === 401 || e.status === 403 ? (cfpLocked() ? 'Brackets are locked.' : 'Picks open a few minutes after the bracket is announced. Try again shortly.') : 'Not saved: ' + friendly(e);
-  }
+  clearTimeout(cfp.saveTimer); cfp.saveTimer = null;
+  const res = await sendCfpPending();
+  if (!res || cfp.saveTimer) return;                 // nothing was waiting, or another change is on its way
+  cfp.saveMsg = res === 'saved' ? (cfp.waited ? 'Back online. Your bracket is saved.' : 'Saved.')
+    : res === 'refused' ? (cfpLocked() ? 'Brackets are locked.' : 'Picks open a few minutes after the bracket is announced. Try again shortly.')
+    : "You're offline. Your bracket is kept on this phone and saved when you're back online.";
+  cfp.waited = res === 'offline';
+  if (res === 'refused') loadBrackets().then(renderCfp);            // show the bracket the database has
   const m = document.getElementById('cfpsave');
   if (m && mode === 'cfp') m.textContent = (cfp.sub === 'full' ? 'Tap a team to pick it, or Stats for the matchup. ' : '') + cfp.saveMsg;
 }
@@ -3031,7 +3223,7 @@ function renderLive() {
       return;
     }
   }
-  if (liveGame) { renderGame(); return; }
+  if (liveGame) { renderGame(true); return; }            // two columns with nothing live or final today: the game on its own
   const on = live.games.filter(g => g.state === 'in');
   const finals = live.games.filter(g => g.state === 'post' && Date.now() - Date.parse(g.date) < 16 * 3600e3);
   let html;
@@ -3104,8 +3296,8 @@ async function loadGameSummary(id) {
 function openGame(id) { liveGame = id; renderLive(); if (!isDuo) window.scrollTo(0, 0); loadGameSummary(id); }
 const GSTATS = [['Total Yards', 1], ['Passing', 1], ['Rushing', 1], ['1st Downs', 1], ['3rd down efficiency', 0], ['4th down efficiency', 0],
   ['Red Zone (Made-Att)', 0], ['Turnovers', -1], ['Sacks-Yards Lost', 0], ['Penalties', 0], ['Possession', 0]];
-function renderGame() {
-  if (isDuo) { renderLive(); return; }
+function renderGame(single) {
+  if (isDuo && !single) { renderLive(); return; }
   const g = live.games.find(x => x.id === liveGame);
   if (!g) { liveGame = null; renderLive(); return; }
   keepGamePlace('#livebox', () => { $('#livebox').innerHTML = gameHtml(g, gameSums[g.id], pickChip(g), 'data-back'); });
@@ -3316,8 +3508,9 @@ let lastTab = 'picks';
 // live in #prof and the administrator's in #admin; the header with the way back is shared.
 const PAGES = {account: 'Account', notify: 'Notifications', league: 'League', layout: 'Layout', players: 'Players', add: 'Add a player',
   emails: 'Player emails', privacy: 'Pick privacy', ranking: 'Standings', names: 'Team names', competition: 'Competition', celebrations: 'Celebrations',
-  sending: 'Emails & notifications', cfp: 'College Football Playoff', rules: 'Database rules', archive: 'Season archive', leagues: 'Leagues', activity: 'Activity'};
-const ADMIN_PAGES = new Set(['players', 'add', 'emails', 'privacy', 'ranking', 'names', 'competition', 'celebrations', 'sending', 'cfp', 'rules', 'archive', 'leagues', 'activity']);
+  sending: 'Emails & notifications', cfp: 'College Football Playoff', rules: 'Database rules', backups: 'Backups', archive: 'Season archive', leagues: 'Leagues',
+  activity: 'Activity'};
+const ADMIN_PAGES = new Set(['players', 'add', 'emails', 'privacy', 'ranking', 'names', 'competition', 'celebrations', 'sending', 'cfp', 'rules', 'backups', 'archive', 'leagues', 'activity']);
 /** What each page is for, behind the (i) at its top. */
 const PAGE_HELP = {
   account: () => 'Your email is where your reminders before picks lock and your results after each week go.',
@@ -3335,6 +3528,7 @@ const PAGE_HELP = {
   sending: () => 'What goes out to everyone. Each change saves straight away and applies within 15 minutes.',
   cfp: () => 'The CFP page (the NFL | CFP switch at the top): the Top 25, then a bracket challenge for every player. When the bracket is announced, everyone gets an email and a notification.',
   rules: () => 'The database\'s security rules decide who can read and change what. Install the latest after an update to the app.',
+  backups: () => `If something goes wrong (picks wiped, a player removed by mistake), put ${esc(league)} back the way it was in one of these copies. Download keeps a copy of every league on your phone or computer too.`,
   archive: () => 'Save a season\'s final standings for good (they show under Past seasons on Standings), or download them as a spreadsheet (CSV).',
   leagues: () => 'Each player only sees the leagues they\'ve been added to. Switch leagues in Settings > League.',
   activity: () => 'Admin changes, password resets and sends from the last 6 months.'};
@@ -3372,6 +3566,9 @@ function renderSetValues() {
   v('sending', ns.paused ? 'Paused' : '', ns.paused);
   v('cfp', cfp.s.on ? 'On' : 'Off');
   v('rules', rulesState === false ? 'Out of date' : rulesState ? 'Up to date' : '', rulesState === false);
+  const bk = backupList(), lastBk = bk.length ? bk[0][1].t : 0;
+  v('backups', backups === 'rules' ? 'Needs the latest rules' : !backups || backups === 'offline' ? '' : lastBk ? 'Last ' + ago(lastBk) : 'None yet',
+    backups === 'rules' || (backups && typeof backups === 'object' && Date.now() - lastBk > 2 * 86400e3));
   const todo = [{done: profiles.length > 1, label: 'Add your players', page: 'add'}, {done: !!savedEmail, label: 'Add your email', page: 'account'},
     ...(rulesState === null ? [] : [{done: rulesState, label: 'Install the database rules', page: 'rules'}])];
   const show = todo.some(t => !t.done);
@@ -3395,6 +3592,7 @@ async function openProfile(page = null) {
   $('#row-layout').classList.toggle('hide', !duoScreen() && !wideScreen() && (LS('layout') || 'auto') === 'auto');   // two-column screens only
   renderSetValues();
   if (isAdmin() && rulesState === null) checkRules(false).then(renderSetValues);
+  if (isAdmin()) loadBackups();
   try { savedEmail = (await dbCall('GET', cfg.url + '/emails/' + encodeURIComponent(auth.user))) || ''; $('#pfemail').value = savedEmail; renderSetValues(); } catch (e) { /* offline */ }
 }
 let savedEmail = '';
@@ -4237,6 +4435,11 @@ $('#cs-save').onclick = saveCfpSettings;
 $('#csbox').addEventListener('change', () => saveCfpSettings());
 $('#arsave').onclick = saveArchive;
 $('#arcsv').onclick = downloadCsv;
+$('#bknow').onclick = backupNow;
+$('#bklist').addEventListener('click', e => {
+  const r = e.target.closest('[data-bkrestore]'); if (r && !r.disabled) { askRestore(r.dataset.bkrestore); return; }
+  const d = e.target.closest('[data-bkdl]'); if (d && !d.disabled) downloadBackup(d.dataset.bkdl, d);
+});
 $('#arseason').addEventListener('change', renderArchiveAdmin);
 $('#cs-scoring').addEventListener('change', () => { if (K) $('#cs-about').textContent = (K.SCORING[$('#cs-scoring').value] || K.SCORING.A).about; });
 setInterval(() => {                                   // CFP Live tab: every 20 seconds
@@ -4310,6 +4513,14 @@ $('#nacheck').onclick = async () => {
   try { leagues = await fetchLeagues(); setLS('leagues', leagues); await afterLogin(); }
   catch (e) { if (e.fatal) logout('Please log in again.'); else toast('Could not check right now'); }
 };
+// Back online: send what's waiting and catch up straight away, rather than at the next 30-second check
+addEventListener('online', () => {
+  showNet();
+  if (!active()) return;
+  pull(); loadGames(false); saveCfp();
+  if (mode === 'cfp') loadCfp(true);
+});
+addEventListener('offline', showNet);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { closeStream(); return; }               // no open connection while Pick'Em is in the background
   if (active()) { loadGames(false); pull(); }
@@ -4318,6 +4529,7 @@ setInterval(() => {
   if (document.hidden || !active()) return;
   if (anyLive() || Date.now() - lastFetch > 300000) loadGames(false);
   pull();
+  if (LS(cfpPendingKey())) saveCfp();                 // a bracket change still waiting to be saved
   updatePicksLeft();                                  // games lock as time passes
 }, 30000);
 setInterval(() => {                                   // live scores: every 20 seconds on the Live tab, every 2 minutes otherwise
@@ -4329,6 +4541,7 @@ setInterval(() => {                                   // live scores: every 20 s
 }, 5000);
 
 (async function init() {
+  showTestBar();
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* not supported */ }
   try { if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) { /* not supported */ }
   pruneCaches();
@@ -4336,6 +4549,11 @@ setInterval(() => {                                   // live scores: every 20 s
   if (resetToken) { showScreen('resetpw'); ensureConfig(); return; }   // opened from a password reset email
   if (cfg.url && cfg.key) ensureConfig(); else await ensureConfig();  // with settings saved, refresh them in the background
   if (auth && auth.refresh && cfg.url && cfg.key) {
+    if (leagues.length) {             // open on what's saved on this phone straight away; the checks below follow it
+      afterLogin();
+      refreshAccess();
+      return;
+    }
     if (auth.user === firstAdmin && !claims().admin) await idToken(true).catch(() => {});   // marked since this login was saved?
     try { leagues = await fetchLeagues(); setLS('leagues', leagues); }
     catch (e) {

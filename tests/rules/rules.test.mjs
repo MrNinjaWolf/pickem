@@ -3,7 +3,9 @@
 // and firebase; the GitHub workflow in .github/workflows/tests.yml does this).
 import {test, before, after} from 'node:test';
 import fs from 'node:fs';
+import assert from 'node:assert/strict';
 import {initializeTestEnvironment, assertSucceeds, assertFails} from '@firebase/rules-unit-testing';
+import {dailyBackup, expired} from '../../netlify/functions/lib/backup.mjs';
 
 const [host, port] = (process.env.FIREBASE_DATABASE_EMULATOR_HOST || '127.0.0.1:9000').split(':');
 const past = Date.now() - 3600e3, future = Date.now() + 86400e3, W = '2026-2-12';
@@ -185,4 +187,39 @@ test('your own notification choices, with known keys only', async () => {
   await assertSucceeds(write(as.alex, 'prefs/alex', {resultsEmail: false, gamePush: true}));
   await assertFails(write(as.alex, 'prefs/alex', {somethingElse: true}));
   await assertFails(write(as.alex, 'prefs/sam', {resultsEmail: false}));
+});
+
+test('backups: the mailer adds a copy but never changes one, only administrators read them, old ones can go', async () => {
+  const TS = {'.sv': 'timestamp'}, copy = {t: TS, data: {leagues: {family: {profiles: {Alex: true}}}}}, entry = {t: TS, by: 'auto', size: 10, leagues: {}};
+  await assertSucceeds(write(as.mailer, 'backups/2026-12-05T09:15:03Z', copy));
+  await assertSucceeds(write(as.mailer, 'backupIndex/2026-12-05T09:15:03Z', entry));
+  await assertFails(write(as.mailer, 'backups/2026-12-05T09:15:03Z', copy));                  // no overwriting a copy
+  await assertFails(as.mailer.ref('backups/2026-12-05T09:15:03Z').remove());                // nor deleting a new one
+  await assertFails(write(as.mailer, 'backups/2026-12-05T09:16:00Z', {t: 1, data: {}}));    // the time is the database's own
+  await assertFails(write(as.admin, 'backups/2026-12-05T09:17:00Z', copy));                 // the server saves copies
+  await assertFails(write(as.alex, 'backups/2026-12-05T09:18:00Z', copy));
+  await assertSucceeds(read(as.admin, 'backups/2026-12-05T09:15:03Z'));
+  await assertSucceeds(read(as.admin, 'backupIndex'));
+  await assertSucceeds(read(as.mailer, 'backupIndex'));
+  await assertFails(read(as.mailer, 'backups'));
+  await assertFails(read(as.alex, 'backups/2026-12-05T09:15:03Z'));
+  await assertFails(read(as.alex, 'backupIndex'));
+  await env.withSecurityRulesDisabled(ctx => ctx.database().ref('backups/2026-10-01T09:00:00Z').set({t: Date.now() - 40 * 86400e3, data: {}}));
+  await assertSucceeds(as.mailer.ref('backups/2026-10-01T09:00:00Z').remove());            // over 30 days old
+});
+
+test('the scheduled job can read everything a backup holds, as the mailer', async () => {
+  const q = db => async (method, path, body) => {                 // lib/pickem.mjs database(), through the SDK
+    const ref = db.ref(path.replace(/^\//, ''));
+    if (method === 'GET') return (await ref.get()).val();
+    return method === 'DELETE' ? ref.remove() : ref.set(body);
+  };
+  const t = Date.parse('2026-12-06T09:05:00Z');
+  const made = await dailyBackup(q(as.mailer), {seasons: [2025, 2026], now: t, force: true});
+  assert.ok(made, 'a copy was made');
+  const copy = (await read(as.admin, 'backups/' + made.id)).val();
+  assert.deepEqual(Object.keys(copy.data.leagues).sort(), ['family', 'other']);
+  assert.deepEqual(copy.data.cfp[2026].brackets.family.Sam.p, {r1: '108'});
+  assert.equal((await read(as.admin, 'backupIndex/' + made.id)).val().leagues.family.players, Object.keys(copy.data.leagues.family.profiles).length);
+  assert.deepEqual(expired((await read(as.mailer, 'backupIndex')).val(), Date.now()), []);
 });

@@ -12,7 +12,7 @@ A web app for weekly NFL picks, plus a College Football Playoff page. Netlify pu
 - `phone-app/pickem-core.js`: the logic the app and the server share, so they always agree (the weeks of a
   season, reading ESPN's games, standings and their ranking, which picks to show while picks are hidden).
 - `phone-app/cfp-core.js`: the College Football Playoff bracket, also shared with the server.
-- `netlify/functions/`: the server side (emails, notifications, admin tools, `/api/picks`, `/api/config`, `/api/widget`).
+- `netlify/functions/`: the server side (emails, notifications, backups, admin tools, `/api/picks`, `/api/config`, `/api/widget`).
 - `database.rules.json`: the database's security rules. `tests/`: the tests (see Tests below).
 - `docs/redesign-plan.md`: the plan behind the current look, from seven videos on app polish.
 - `widget/`: the iPhone Home Screen and Lock Screen widget (a [Scriptable](https://scriptable.app) script) and its
@@ -100,6 +100,13 @@ sees (useful if a future model needs the numbers adjusted in `duoScreen()` in `p
   up on everyone's phone as soon as it's made (with pick privacy on, it checks every 30 seconds instead).
 - Everything updates by itself; **pull down** at the top of a page to check again. A banner appears only when
   something's wrong (offline, or ESPN can't be reached), with **Try again**.
+- **Opening the app** shows what's saved on the phone straight away (this week's games, the league's picks), then
+  checks for anything newer: it doesn't wait on the network first, so a weak signal at the stadium still opens
+  straight to the picks. It opens on the week ESPN last gave as the current one.
+- **Offline:** picks made with no signal show at once and wait on the phone (the banner counts them: "Your 2 picks
+  will be saved when you're back online"). When the phone reconnects they're sent straight away, with a message
+  that they're saved. CFP bracket picks work the same way, and a bracket waiting to be saved survives closing the
+  app.
 - The login screen has a **Show** button for the password, and in Settings > Account the password is asked for only
   when you change your email.
 - **Settings** is a list of rows, each opening its own page (with a ⓘ for what the page is for): Account,
@@ -350,13 +357,68 @@ The bracket logic is in `phone-app/cfp-core.js`, shared by the app and the email
   administrator opens the app, with its champion (and the CFP bracket winner when the CFP page is on); a switch in
   the box turns that off.
 - **Activity:** admin changes, password resets and manual sends from the last 6 months.
+- **Backups:** a copy of every league is saved once a day and kept for 30 days (see Backups below).
 - The scheduled job tidies up once a day: records for weeks over 60 days old, used or expired
   reset links, and activity older than 6 months.
 
+## Backups
+
+The scheduled job saves a copy of every league once a day (`netlify/functions/lib/backup.mjs`), so a bad change can
+be undone: picks wiped by a bug, a player removed by mistake, a test that went wrong on the live league.
+
+- **What's in a copy:** each league (players, picks, settings, team names, the season archive), who can see which
+  league, player emails, the settings for emails and the CFP page, and the CFP brackets. Not login details, phone
+  notification subscriptions, password reset links or the activity log.
+- **Settings > Backups** lists the copies, newest first, with each one's players and picks for the league you're in
+  ("40 picks, 26 more than now" is a sign picks went missing since). **Back up now** saves one straight away (worth
+  doing before a big change).
+- **Restore** puts the league you're in back the way it was in that copy: its players, picks, settings, team names,
+  season archive and CFP brackets, in one update. Anything changed since is undone; other leagues aren't touched. A
+  copy of everything as it was just before is saved first, so a restore can itself be undone by restoring that copy.
+  Restoring needs `FIREBASE_SERVICE_ACCOUNT` (it puts back picks for games that have kicked off, which the database
+  rules would refuse).
+- **Download** saves a copy as a file (every league, with player emails, so keep it private). The copies live in the
+  same Firebase database, so if the whole Firebase project were ever lost, a downloaded file is what's left: download
+  one now and then, say at the end of each month.
+- Copies are kept in `/backups` (only administrators can read them) with a summary of each in `/backupIndex`. The
+  database rules let the mailer login add a copy but never change one, and delete a copy only once it's 30 days old;
+  the newest five always stay. Backups need the latest database rules (Settings > Database rules > Install).
+
+## Test copy, then live
+
+Changes to the app go to a copy first and reach the league only once they've been tried.
+
+1. **A test copy for every change.** Each pull request gets a Netlify deploy preview (Netlify comments its link on the
+   pull request). Anything that isn't the live site shows a **Test copy** strip across the top, with the name of
+   the database it saves to, and "TEST" in the tab's title (`/api/config` passes on Netlify's deploy context).
+2. **Test data, not the league's.** Out of the box a deploy preview uses the same Netlify settings as the live site,
+   so it saves to the real league (the strip names that database, so you can tell). To give previews their own:
+   - Make a second Firebase project (the free plan is fine) with a Realtime Database and Email/Password sign-in,
+     and add a `mailer@pickem.app` login and your own login to it.
+   - In Netlify, *Site configuration > Environment variables*, give `PICKEM_DB_URL`, `PICKEM_API_KEY` and
+     `PICKEM_MAILER_PASSWORD` (and `FIREBASE_SERVICE_ACCOUNT` if you use the admin tools there) a different value
+     for **Deploy Previews** and **Branch deploys** than for **Production**. Redeploy the preview.
+   - Open the preview, install the database rules from Settings, and create a league to play with.
+
+   Without a second project, at least try changes in a league made for testing (Settings > Leagues), not the real one.
+   Either way, **Back up now** first: then nothing a test does is permanent.
+3. **On a real phone.** Open the preview's link on your iPhone (Add to Home Screen to try it as the app) and make a
+   pick, switch tabs and open Settings. `npm run shots` checks every page at phone sizes, but a real phone is what
+   shows how it feels and how fast it opens.
+4. **Then live.** Merge the pull request; Netlify publishes `main` to the live site. The tests on GitHub run on every
+   pull request first.
+5. **Rolling back.** If a change goes wrong on the live site: in Netlify, *Deploys*, open the last good deploy and
+   choose **Publish deploy** (the site goes back to it at once; new merges publish again as normal). If data went
+   wrong too, restore the league from Settings > Backups.
+
+Changes to the live site never go straight to `main`: they're made on a branch, checked by the tests and the
+preview, and merged by a person. Branch protection on `main` (GitHub: *Settings > Branches*, require a pull
+request and the Tests checks) makes that the rule rather than a habit.
+
 ## Tests
 
-- `npm test`: unit tests for the shared logic (standings, weeks, hidden picks), the CFP bracket and the reminder
-  timing. Needs only Node (`npm ci` first). On GitHub, `npm audit` runs with them (high and critical problems in the
+- `npm test`: unit tests for the shared logic (standings, weeks, hidden picks), the CFP bracket, the reminder
+  timing and backups. Needs only Node (`npm ci` first). On GitHub, `npm audit` runs with them (high and critical problems in the
   server's packages fail it), and Dependabot proposes package updates.
 - `npm run shots`: screenshots of every page against a made-up league with real ESPN games (iPhone 13 size; add
   `-- --all` for iPhone SE, Pro Max and a computer, `-- --reduce` for Reduce Motion, `-- --big` for larger text,

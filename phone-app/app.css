@@ -111,7 +111,10 @@ textarea{width:100%;resize:vertical;line-height:1.4}
 :where(.tabs button,.iconbtn,.lsw button,.seg button,.wkmid,.brand,.me):active:not(:disabled){transform:scale(.92)}
 
 /* ---------- top bar: the mark (and NFL | CFP), the week, you */
-.top{position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px solid var(--line);padding:env(safe-area-inset-top) var(--sp3) 0}
+.top{--topx:var(--sp3);position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px solid var(--line);padding:env(safe-area-inset-top) var(--topx) 0}
+/* On a deploy preview (anything but the live site): says so, and which database it saves to */
+.testbar{margin:0 calc(-1 * var(--topx));padding:3px var(--topx);background:var(--warning);color:var(--bg);font-size:var(--t12);font-weight:700;text-align:center;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bar{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:var(--sp2);height:var(--bar);max-width:760px;margin:0 auto}
 .brandside{display:flex;align-items:center;gap:var(--sp2);min-width:0}
 .brand{display:flex;align-items:center;gap:var(--sp2);border:0;background:none;padding:4px 2px;border-radius:var(--r-sm)}
@@ -138,7 +141,7 @@ button.wkmid{display:flex;flex-direction:column;align-items:center;min-width:0;b
 .av{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--pc,var(--s4));color:#fff;font-family:var(--display);font-weight:800;font-size:min(var(--t14),16px)}
 .me.on .av{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--text)}
 @media (max-width:360px){
-  .top{padding-left:var(--sp2);padding-right:var(--sp2)}
+  .top{--topx:var(--sp2)}
   .bar{gap:6px}
   .mark{width:28px;height:28px}
   .lsw button{min-width:32px;padding:0 6px}
@@ -836,6 +839,15 @@ tr.mine td{background:var(--s2)}
 .alog li:last-child{border-bottom:0}
 .alog li.muted{justify-content:center;padding:var(--sp5) 0}
 .alog small{flex:none;width:96px;color:var(--text2)}
+.bklist{list-style:none;margin:0;padding:0 var(--sp2) 0 var(--sp4);border-radius:var(--r-lg);background:var(--s1)}
+.bklist:empty{display:none}
+.bklist li{display:flex;align-items:center;gap:var(--sp2);padding:10px 0;border-bottom:1px solid var(--line)}
+.bklist li:last-child{border-bottom:0}
+.bkwhat{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.bkwhat span,.bkwhat small{color:var(--text2);font-size:var(--t13)}
+.bklist .btn{min-height:36px;padding:6px 12px;font-size:var(--t14)}
+.bklist .btn:disabled{opacity:.45}
+.bkask p{margin:0 0 var(--sp3)}
 #cs-who small{width:auto}
 #cs-who small.ok{color:var(--success)}
 .rkopts{display:grid;gap:var(--sp2)}
