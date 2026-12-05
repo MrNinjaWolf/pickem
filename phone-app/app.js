@@ -48,7 +48,10 @@ function nameOf(t) {
   const id = namesNow(), custom = id ? String((((teamNames[id] || {}).teams) || {})[t.abbr] || '').trim() : '';
   return custom && custom !== t.name ? {name: custom, real: t.name} : {name: t.name, real: ''};
 }
-const nameHtml = t => { const n = nameOf(t); return `<span class="nm">${esc(n.name)}</span>` + (n.real ? `<span class="real">${esc(n.real)}</span>` : ''); };
+const nameHtml = t => { const n = nameOf(t); return `<span class="nm">${esc(n.name)}</span>` + (n.real ? ` <span class="real">${esc(n.real)}</span>` : ''); };
+/** A button's name for screen readers and voice control: what's written on it, in the same order, then anything only
+ *  a screen reader needs (so "Tap SF" works by voice). Parts that are empty are left out. */
+const spoken = (...parts) => parts.filter(x => x !== '' && x != null && x !== false).join(', ');
 /** An icon from the set in index.html. */
 const ic = (n, cls = '') => `<svg class="ic${cls ? ' ' + cls : ''}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 /** The Pick'Em mark (a football on the brand red), for the welcome card. */
@@ -72,6 +75,9 @@ const contrast = hex => { const n = parseInt(hex.replace('#', ''), 16); return (
 const now = new Date();
 const savedCfg = LS('cfg') || {};
 let cfg = {url: String(savedCfg.url || '').trim().replace(/\/+$/, ''), key: String(savedCfg.key || '').trim()};
+if (/^https:\/\/[\w.-]+$/.test(cfg.url)) {            // open the connection to the league's database early (index.html does the rest)
+  const l = document.createElement('link'); l.rel = 'preconnect'; l.href = cfg.url; l.crossOrigin = ''; document.head.appendChild(l);
+}
 let auth = LS('auth');                    // {user, refresh, id, exp} - the saved login
 let leagues = LS('leagues') || [];        // databases this user has been given
 let league = LS('league') || '';
@@ -194,9 +200,21 @@ ask.done = () => {};
 // An error in the app's own code (not a dropped connection, which has its own banner): say so, with a way out, rather
 // than leave a screen that has stopped responding. Once per visit; the details go to the console.
 function appBroke(err) {
+  report(err);
   if (!$('#errbar').classList.contains('hide')) return;
   console.error('Pick\'Em:', err);
   $('#errbar').classList.remove('hide');
+}
+/** Sends an error to the administrator's Settings > Activity (/api/report): the message and where in the app's code,
+ *  nothing about who you are. A few different ones per visit at most. */
+const reported = new Set();
+function report(err) {
+  const at = String((err && err.stack) || '').split('\n').find(l => l.includes(location.origin)) || '';
+  const what = `${(err && err.name) || 'Error'}: ${(err && err.message) || err}${at ? ' at ' + at.trim().replace(location.origin + '/', '').replace(/^at /, '') : ''}`.slice(0, 500);
+  if (reported.has(what) || reported.size >= 3 || /^(localhost|127\.)/.test(location.hostname)) return;
+  reported.add(what);
+  fetch('/api/report', {method: 'POST', headers: {'Content-Type': 'application/json'}, keepalive: true,
+    body: JSON.stringify({what, page: (() => { try { return curTab(); } catch (e) { return ''; } })()})}).catch(() => {});
 }
 addEventListener('error', e => { if (e.filename && e.filename.startsWith(location.origin) && e.error) appBroke(e.error); });
 addEventListener('unhandledrejection', e => {
@@ -380,6 +398,11 @@ async function sendOutbox(lg) {
 }
 /** Applies a queued change to downloaded data, so a tap made during a download does not flicker away. */
 function applyOp(names, map, op) {
+  if (op.method === 'PATCH' && !op.path) {        // several changes in one update: {'picks/<week>/<player>/<game>': null, ...}
+    for (const [k, v] of Object.entries(op.body || {}))
+      applyOp(names, map, {method: v === null ? 'DELETE' : 'PUT', path: '/' + k.split('/').map(encodeURIComponent).join('/'), body: v});
+    return;
+  }
   const [kind, a, b, c] = op.path.split('/').slice(1).map(decodeURIComponent), del = op.method === 'DELETE';
   if (kind === 'profiles') { if (del) names.delete(a); else names.add(a); }
   else if (kind === 'picks') { const k = b + '|' + a + '|' + c; if (del) delete map[k]; else map[k] = op.body; }
@@ -732,7 +755,7 @@ async function loadGames(initial) {
     }
     games = fresh; gamesBusy = false;
     setLS('games.' + wk(), games);
-    $('#wkdates').textContent = weekDates();
+    showWeekDates();
     lastFetch = Date.now();
     net.games = false; showNet();
     const same = wk() === lastKey, before = wasComplete;
@@ -870,21 +893,38 @@ function pick(gid, abbr) {
 async function deleteProfile(name) {
   if (!isAdmin() || !name || !profiles.includes(name)) return;
   const u = name.toLowerCase(), lg = league, login = /^[a-z0-9_-]+$/.test(u) && u !== auth.user;
-  const yes = await ask(`Remove ${name}?`, `${name} comes off the list and all of their picks are deleted.`, {ok: 'Remove', danger: true, ...(login ? {check: `Also stop the login "${u}" from seeing "${lg}"`, checked: true} : {})});
+  // A login that plays in no other league can be deleted with them (its email address and notification settings too)
+  let last = false;
+  if (login) try {
+    const tags = (await dbCall('GET', cfg.url + '/access/' + encodeURIComponent(u) + '/leagues')) || {};
+    last = tags[lg] === true && !Object.keys(tags).some(k => k !== lg && tags[k] === true);
+  } catch (e) { /* offline: just the access tag, as before */ }
+  const check = !login ? {} : last ? {check: `Also delete the login "${u}", with its email address and notification settings (it isn't in another league)`, checked: true}
+    : {check: `Also stop the login "${u}" from seeing "${lg}"`, checked: true};
+  const yes = await ask(`Remove ${name}?`, `${name} comes off the list and all of their picks are deleted.`, {ok: 'Remove', danger: true, ...check});
   if (!yes || lg !== league || !profiles.includes(name)) return;
-  if (login && yes.checked)
+  if (login && yes.checked && last)
+    enqueue(async () => api('/api/admin-remove-login', {idToken: await idToken(), user: u, league: lg}).catch(async e => {
+      if (e.status !== 503 && e.status !== 404) throw e;           // the server can't yet: at least take the access away
+      await dbCall('DELETE', cfg.url + '/access/' + encodeURIComponent(u) + '/leagues/' + encodeURIComponent(lg));
+      throw new Error(`"${u}" can no longer see "${lg}". Deleting the login itself needs FIREBASE_SERVICE_ACCOUNT in Netlify.`);
+    }).then(() => toast(`The login "${u}" was deleted`), e => toast(friendly(e))));
+  else if (login && yes.checked)
     enqueue(() => dbCall('DELETE', cfg.url + '/access/' + encodeURIComponent(u) + '/leagues/' + encodeURIComponent(lg)))
       .then(() => { toast(`"${u}" can no longer see "${lg}"`); adminLog(`Removed "${u}"'s access to ${lg}`); }, e => toast(friendly(e)));
   adminLog(`Removed "${name}" from ${lg} (their picks were deleted)`);
+  // Everything in the league goes in one update: the player, their picks and whether they were set aside
+  const gone = {['profiles/' + name]: null};
   for (const k of [...Object.keys(picks), ...Object.keys(hidden)]) {     // hidden: picks for games that haven't started
     if (k.startsWith(name + '|')) {
       const [p, w, g] = k.split('|');
-      syncSend('DELETE', `/picks/${w}/${encodeURIComponent(p)}/${g}`);
+      gone[`picks/${w}/${p}/${g}`] = null;
       delete picks[k]; delete hidden[k];
     }
   }
-  syncSend('DELETE', '/profiles/' + encodeURIComponent(name));
-  if (isOut(name)) syncSend('DELETE', '/settings/inactive/' + encodeURIComponent(name));
+  if (isOut(name)) gone['settings/inactive/' + name] = null;
+  syncSend('PATCH', '', gone);
+  enqueue(async () => dbCall('DELETE', `${cfg.url}/cfp/${(await cfpCore()).cfpSeason()}/brackets/${encodeURIComponent(lg)}/${encodeURIComponent(name)}`)).catch(() => {});   // and their CFP bracket
   profiles = profiles.filter(p => p !== name);
   profile = myProfile();
   save(); updateHeader(); render();
@@ -959,8 +999,7 @@ function updateHeader() {
   $('#meav').style.setProperty('--pc', playerColor(me || '?'));
   const i = PERIODS.indexOf(period);
   $('#wklabel').textContent = shortLabel(period.label);
-  $('#wkmid').setAttribute('aria-label', `${period.label}. Choose a week`);
-  $('#wkdates').textContent = weekDates();
+  showWeekDates();
   $('#wkprev').disabled = i <= 0;
   $('#wknext').disabled = i >= PERIODS.length - 1;
   moveTabIndicator(); setTitle();
@@ -991,6 +1030,12 @@ function goHome() {
   const now = PERIODS.findIndex(p => `${season}-${p.type}-${p.week}` === live.key);
   if (now >= 0 && PERIODS[now] !== period) setPeriod(now, now > PERIODS.indexOf(period) ? 1 : -1);
   resetWizard(); autoView(); showTab('picks'); window.scrollTo(0, 0);
+}
+/** The dates under the week's name, and the week button's name to match ("Week 13, Nov 27–Dec 1. Choose a week"). */
+function showWeekDates() {
+  const d = weekDates();
+  $('#wkdates').textContent = d;
+  $('#wkmid').setAttribute('aria-label', `${spoken(shortLabel(period.label), d)}. Choose a week`);
 }
 function weekDates() {
   const d = games.map(g => Date.parse(g.date)).filter(x => !isNaN(x));
@@ -1068,11 +1113,23 @@ function adminLog(what) {
 }
 async function loadActivity() {
   const box = $('#alog');
+  loadProblems();
   try {
     const all = Object.values((await dbCall('GET', cfg.url + '/log')) || {}).filter(e => e && e.t).sort((a, b) => b.t - a.t).slice(0, 40);
     box.innerHTML = all.length ? all.map(e => `<li><small>${esc(new Date(e.t).toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}))}</small>` +
       `<span>${esc(e.what)}</span></li>`).join('') : '<li class="muted">No admin changes in the last 6 months.</li>';
   } catch (e) { box.innerHTML = '<li class="muted">Publish the latest database rules to see activity.</li>'; }
+}
+
+/** Errors phones and the scheduled job reported in the last 14 days (/errors, written by the server: /api/report). */
+async function loadProblems() {
+  const box = $('#plog');
+  try {
+    const all = Object.values((await dbCall('GET', cfg.url + '/errors')) || {}).filter(e => e && e.t).sort((a, b) => (b.last || b.t) - (a.last || a.t)).slice(0, 30);
+    box.innerHTML = all.length ? all.map(e => `<li><small>${esc(new Date(e.last || e.t).toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}))}</small>` +
+      `<span>${esc(e.where === 'server' ? '' : 'In the app' + (e.page ? ` (${e.page})` : '') + ': ')}${esc(e.what)}${e.n > 1 ? ` <b class="times">×${e.n}</b>` : ''}</span></li>`).join('')
+      : '<li class="muted">No problems in the last 14 days.</li>';
+  } catch (e) { box.innerHTML = '<li class="muted">Install the latest database rules to see problems.</li>'; }
 }
 
 // ---------------------------------------------------------------- administrator: backups
@@ -1092,8 +1149,49 @@ const bkWho = e => e.by === 'auto' ? 'Daily copy' : e.by !== 'restore' ? 'Saved 
   : e.before && e.before.lg ? `Saved before ${e.before.lg} was restored to ${bkWhen(Date.parse(e.before.from)).replace(/^(Today|Yesterday)/, s => s.toLowerCase())}` : 'Saved before a restore';
 const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
 const picksNow = () => Object.keys(picks).length + Object.keys(hidden).length;   // with pick privacy on, some are hidden
+/** The weekly copies kept outside Firebase (Netlify Blobs), listed by the server. Asked at most every 5 minutes. */
+let offsite = null, offsiteAt = 0;
+async function loadOffsite() {
+  if (!isAdmin() || Date.now() - offsiteAt < 300e3) { renderOffsite(); return; }
+  offsiteAt = Date.now();
+  try { offsite = await api('/api/admin-backup', {idToken: await idToken(), action: 'offsite'}); }
+  catch (e) { offsite = {error: e.status ? e.message : "Can't check them right now."}; offsiteAt = 0; }
+  renderOffsite();
+}
+const kb = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+function renderOffsite() {
+  const st = $('#osstate'), box = $('#oslist');
+  if (!offsite) { st.textContent = 'Checking…'; box.innerHTML = ''; return; }
+  if (offsite.error || !offsite.ready) {
+    st.textContent = offsite.error || 'Once a week a copy is also saved outside Firebase, in Netlify. That starts once the app is published on Netlify.';
+    box.innerHTML = ''; return;
+  }
+  const list = offsite.copies || [];
+  st.textContent = `Once a week a copy is also saved outside Firebase, in Netlify, in case the database itself is lost. The newest ${offsite.keep || 4} are kept.` +
+    (list.length ? ' Download one to keep it on your computer too.' : ' The first one is saved within the hour.');
+  box.innerHTML = list.map(c => {
+    const L = (c.leagues || {})[league];
+    return `<li><div class="bkwhat"><b>${esc(bkWhen(c.t))}</b><span>Weekly copy${c.size ? ' · ' + kb(c.size) : ''}</span>` +
+      `<small>${L ? esc(`${plural(L.players, 'player')} · ${plural(L.picks, 'pick')} in ${league}`) : 'Every league'}</small></div>` +
+      `<button type="button" class="iconbtn" data-osdl="${esc(c.id)}" aria-label="Download the copy outside Firebase from ${esc(bkWhen(c.t))}">${ic('download')}</button></li>`;
+  }).join('');
+}
+async function downloadOffsite(id, btn) {
+  const m = $('#bkmsg');
+  btn.disabled = true; m.classList.remove('ok'); m.textContent = 'Downloading…';
+  try {
+    const {data} = await api('/api/admin-backup', {idToken: await idToken(), action: 'offsite-get', id});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], {type: 'application/json'}));
+    a.download = `pickem-offsite-${id.replace(/[^\dT]/g, '').replace('T', '-')}.json`;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    m.classList.add('ok'); m.textContent = 'Downloaded. Keep it somewhere safe: it has every league and player emails.';
+  } catch (e) { m.textContent = e.message; }
+  btn.disabled = false;
+}
 async function loadBackups() {
   if (!isAdmin()) return;
+  loadOffsite();
   try { backups = (await dbCall('GET', cfg.url + '/backupIndex')) || {}; }
   catch (e) { backups = e.status === 401 || e.status === 403 ? 'rules' : 'offline'; }
   renderBackups(); renderSetValues();
@@ -1462,12 +1560,33 @@ async function checkRules(install) {
     }
   } catch (e) { m.textContent = e.message; }
   b.disabled = false;
+  checkSignup();
+}
+/** Whether anyone can make a login (Firebase's public sign-up). It asks Firebase to sign up the mailer login, which
+ *  already exists, with a one-letter password, so nothing can be created: Firebase answers "sign-up is off"
+ *  (ADMIN_ONLY_OPERATION) or, when it's on, "that login exists" or "password too short". */
+let signupState = null;                               // true: anyone can sign up; false: off; null: not known
+async function checkSignup() {
+  const m = $('#signupmsg');
+  try {
+    await authPost('https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=' + encodeURIComponent(cfg.key), {email: 'mailer' + DOMAIN, password: 'x', returnSecureToken: false});
+    signupState = true;
+  } catch (e) {
+    const r = String(e.message);
+    signupState = /ADMIN_ONLY_OPERATION|OPERATION_NOT_ALLOWED/.test(r) ? false : /EMAIL_EXISTS|WEAK_PASSWORD/.test(r) ? true : null;
+  }
+  m.classList.toggle('ok', signupState === false); m.classList.toggle('warnline', signupState === true);
+  m.textContent = signupState === false ? "Public sign-up is off: only you can make logins."
+    : signupState ? 'Public sign-up is on: anyone who finds the app can make a login. They see nothing until you add them to a league, but switch it off: in the Firebase console, Authentication > Settings > User actions, untick "Enable create (sign-up)". New players are then added from Add a player (it needs FIREBASE_SERVICE_ACCOUNT in Netlify).'
+    : "Couldn't check whether public sign-up is on.";
+  renderSetValues();
 }
 
 /** Administrator page: the players on this database. */
 function renderAdmin() {
   if (!isAdmin()) return;
   $('#nulg').textContent = league; $('#nulg2').textContent = league; $('#dbcur').textContent = league; $('#pvlg').textContent = league;
+  $('#nulg2').parentElement.classList.toggle('hide', leagues.length < 2);        // which league: only worth saying with more than one
   if (!$('#pv-hide').disabled) $('#pv-hide').checked = !!lgSettings.hidePicks;     // not while it's being saved
   renderRanking(); renderFxAdmin(); renderCxAdmin(); renderNamesAdmin();
   $('#plist').innerHTML = (profiles.length ? profiles.map(p =>
@@ -1494,9 +1613,9 @@ function teamBtn(g, side) {
     if (justPicked === g.id + '|' + t.abbr) { cls += ' pop'; justPicked = null; }
     if (g.state === 'post' && w !== 'TIE') { const ok = t.abbr === w; cls += (ok ? ' ok' : ' bad') + (landing.has(g.id) ? ' land' : ''); tag = ok ? '\u2713' : '\u2717'; }
   }
-  return `<button type="button" class="${cls}" data-g="${esc(g.id)}" data-t="${esc(t.abbr)}" aria-pressed="${sel}" aria-label="${esc(nameOf(t).name + (t.rec ? ', ' + t.rec : '') + (sel ? ', your pick' : ''))}" style="--c:${esc(t.color)};--fg:${contrast(t.color)}">` +
+  return `<button type="button" class="${cls}" data-g="${esc(g.id)}" data-t="${esc(t.abbr)}" aria-pressed="${sel}" aria-label="${esc(spoken(t.abbr, nameOf(t).name, t.rec, sel && 'your pick', nameOf(t).real))}" style="--c:${esc(t.color)};--fg:${contrast(t.color)}">` +
     (t.logo ? `<img src="${esc(L(t.logo))}" alt="" loading="lazy">` : '') +
-    `<span class="ab">${esc(t.abbr)}</span>${nameHtml(t)}` +
+    `<span class="ab">${esc(t.abbr)}</span> ${nameHtml(t)} ` +
     (t.rec ? `<span class="rec">${esc(t.rec)}</span>` : '') + miniStats(g, t) +
     `<span class="tag">${tag}</span></button>`;
 }
@@ -1561,12 +1680,14 @@ function kickoff(g) {
   return isNaN(d) ? esc(g.detail) : esc(d.toLocaleString([], {weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})) +
     (g.tv ? ' • ' + esc(g.tv) : '');
 }
-function wzTeam(g, side) {
-  const t = g[side], sub = [side === 'home' ? 'Home' : 'Away', side === 'home' ? t.home : t.road].filter(Boolean).join(' ');
-  return `<button type="button" class="wzteam" data-g="${esc(g.id)}" data-t="${esc(t.abbr)}" aria-label="Pick ${esc(nameOf(t).name)}${t.rec ? ' (' + esc(t.rec) + ')' : ''}" style="--c:${esc(t.color)};--fg:${contrast(t.color)}">` +
+/** A big team button for picking one game; go is what its button says (PICK, or YOUR PICK once it's yours), mark an
+ *  icon before it. */
+function wzTeam(g, side, go = '', mark = '') {
+  const t = g[side], sel = !!go, tag = go || 'PICK', sub = [side === 'home' ? 'Home' : 'Away', side === 'home' ? t.home : t.road].filter(Boolean).join(' ');
+  return `<button type="button" class="wzteam${sel ? ' sel' : ''}" data-g="${esc(g.id)}" data-t="${esc(t.abbr)}" aria-label="${esc(spoken(t.abbr, nameOf(t).name, nameOf(t).real, t.rec, sub, tag.toLowerCase()))}" style="--c:${esc(t.color)};--fg:${contrast(t.color)}">` +
     (t.logo ? `<img src="${esc(L(t.logo))}" alt="">` : '') +
-    `<span class="ab">${esc(t.abbr)}</span>${nameHtml(t)}` +
-    `<span class="rec">${esc(t.rec || '–')}</span><span class="sub">${esc(sub)}</span><span class="go">PICK</span></button>`;
+    `<span class="ab">${esc(t.abbr)}</span> ${nameHtml(t)} ` +
+    `<span class="rec">${esc(t.rec || '–')}</span> <span class="sub">${esc(sub)}</span> <span class="go">${mark}${tag}</span></button>`;
 }
 function num(v) { const n = parseFloat(String(v).replace(/,/g, '')); return isNaN(n) ? null : n; }
 function compareBox(g, d) {
@@ -1650,7 +1771,7 @@ function renderWizard(list) {
   if (wzKey !== wk()) { wzPct = null; wzKey = wk(); }                           // another week: no growing from the last one
   const pct = total ? done / total * 100 : 0, from = wzPct === null ? pct : wzPct;     // the bar grows from where it was
   wzPct = pct;
-  const team = side => { const b = wzTeam(g, side); return mineNow === g[side].abbr ? b.replace('class="wzteam"', 'class="wzteam sel"').replace('>PICK<', `>${ic('check')} YOUR PICK<`) : b; };
+  const team = side => mineNow === g[side].abbr ? wzTeam(g, side, 'YOUR PICK', ic('check') + ' ') : wzTeam(g, side);
   // the hints show only until they've done their job: what to tap (until the first pick), that picks lock at kickoff
   // (until it's put away), and how to move between games (until the first swipe or arrow)
   const coach = !seen('coach') && !mineNow, tip = seen('coach') && !seen('locktip'), navHint = !seen('wznav') && total > 1 && !coach && !tip;
@@ -1679,10 +1800,11 @@ function rvTeam(g, side, ab) {
   const cls = 'wzteam rvteam' + (sel ? ' sel' : ab ? ' other' : '') + (res ? ' ' + res : '') + (can && !sel ? ' alt' : '') + (justPicked === g.id + '|' + t.abbr ? ' pop' : '');
   const tagName = can ? 'button' : 'div';
   return `<${tagName}${can ? ' type="button"' : ''} class="${cls}" data-g="${esc(g.id)}" data-t="${esc(t.abbr)}"` +
-    (can ? ` aria-label="${sel ? esc(nameOf(t).name) + ', your pick' : 'Switch your pick to ' + esc(nameOf(t).name)}"` : '') + ` style="--c:${esc(t.color)};--fg:${contrast(t.color)}">` +
-    (t.logo ? `<img src="${esc(L(t.logo))}" alt="">` : '') + `<span class="ab">${esc(t.abbr)}</span>${nameHtml(t)}` +
+    (can ? ` aria-label="${esc(spoken(t.abbr, nameOf(t).name, nameOf(t).real, g.state === 'pre' ? t.rec : t.score, sel ? 'your pick' : 'switch your pick to them'))}"` : '') +
+    ` style="--c:${esc(t.color)};--fg:${contrast(t.color)}">` +
+    (t.logo ? `<img src="${esc(L(t.logo))}" alt="">` : '') + `<span class="ab">${esc(t.abbr)}</span> ${nameHtml(t)} ` +
     (g.state === 'pre' ? `<span class="rec">${esc(t.rec || '\u2013')}</span>` : `<span class="rvsc">${t.score}</span>`) +
-    (tag ? `<span class="go">${tag}</span>` : '') + `</${tagName}>`;
+    (tag ? ` <span class="go">${tag}</span>` : '') + `</${tagName}>`;
 }
 function rvCard(g) {
   const ab = picks[pk(profile, g.id)], d = g.state === 'pre' ? summaryOf(g) : null, t = Date.parse(g.date);
@@ -1765,9 +1887,9 @@ function rvMark() {
 function matchupHtml(g) {
   const d = g.state === 'pre' ? summaryOf(g) : null, pick = picks[pk(profile, g.id)], canPick = mine(profile) && pickable(g);
   if (g.state === 'pre') loadSummary(g);
-  const team = side => { const b = wzTeam(g, side); return pick === g[side].abbr ? b.replace('class="wzteam"', 'class="wzteam sel"').replace('>PICK<', '>YOUR PICK<') : b; };
+  const team = side => wzTeam(g, side, pick === g[side].abbr ? 'YOUR PICK' : '');
   return `<p class="muted" style="margin:0 2px 10px">${kickoff(g)}</p>` +
-    (canPick ? `<p class="wzhint">Tap the team you think will win.</p><div class="wzteams">${team('away')}<div class="wzat">@</div>${team('home')}</div>` : '') +
+    (canPick ? `<div class="wzteams">${team('away')}<div class="wzat">@</div>${team('home')}</div>` : '') +
     (d ? probBox(g, d) + allStats(g, d) : g.state === 'pre' ? statsWait(g) : '<p class="muted">Stats before kickoff only.</p>');
 }
 let sheetGame = null;                                  // the game whose matchup is open in the sheet
@@ -1802,7 +1924,7 @@ function renderPicksDuo(hint) {
     const pick = picks[pk(profile, g.id)], canPick = mine(profile) && pickable(g);
     const d = g.state === 'pre' ? summaryOf(g) : null;
     if (g.state === 'pre') loadSummary(g);
-    const team = side => { const b = wzTeam(g, side); return pick === g[side].abbr ? b.replace('class="wzteam"', 'class="wzteam sel"').replace('>PICK<', '>PICKED<') : b; };
+    const team = side => wzTeam(g, side, pick === g[side].abbr ? 'PICKED' : '');
     pane = `<div class="wzhead"><b>${esc(g.away.abbr)} @ ${esc(g.home.abbr)}</b><span>${g.state === 'pre' ? kickoff(g) : esc(g.detail)}</span></div>` +
       (canPick ? `<p class="wzhint">${pick ? 'Tap the other team to change your pick.' : 'Tap the team you think will win.'}</p><div class="wzteams">${team('away')}<div class="wzat">@</div>${team('home')}</div>`
         : `<div class="card">${teamBtn(g, 'away')}${mid(g)}${teamBtn(g, 'home')}</div><p class="muted dhint">${g.state === 'pre' ? '' : 'This game has started, so picks are locked.'}</p>`) +
@@ -1819,7 +1941,7 @@ function mid(g) {
   const st = g.state === 'in' ? `<div class="st live"><span class="dot"></span>${esc(g.detail || 'Live')}</div>`
     : g.state === 'post' ? `<div class="st fin">${esc(g.detail || 'Final')}</div>`
     : `<div class="st">${esc(shortKick(g))}${g.tv ? '<br>' + esc(g.tv) : ''}</div>`;            // the time where you are
-  return pickable(g) ? `<button type="button" class="mid" data-matchup="${esc(g.id)}" aria-label="Matchup and stats: ${esc(g.away.abbr)} at ${esc(g.home.abbr)}, ${esc(shortKick(g))}">${st}</button>`
+  return pickable(g) ? `<button type="button" class="mid" data-matchup="${esc(g.id)}" aria-label="Matchup and stats: ${esc(g.away.abbr)} at ${esc(g.home.abbr)}, ${esc(shortKick(g) + (g.tv ? ' ' + g.tv : ''))}">${st}</button>`
     : `<div class="mid"><div class="sc">${sc}</div>${st}</div>`;
 }
 
@@ -1933,14 +2055,14 @@ function renderScore() {
     let cells = '';
     cols.forEach((p, i) => {
       const o = outcome(p, g), ab = picks[pk(p, g.id)];
-      if (o === 'N' && hidden[pk(p, g.id)]) { cells += `<td class="${cc(p, 'none')}" title="Picked. Hidden until kickoff">&#128274;<span class="sr">Picked, hidden until kickoff</span></td>`; P[i]++; return; }
-      if (o === 'N') { cells += `<td class="${cc(p, 'none')}">\u2014<span class="sr">No pick</span></td>`; N[i]++; return; }
+      if (o === 'N' && hidden[pk(p, g.id)]) { cells += `<td class="${cc(p, 'none')}" title="Picked. Hidden until kickoff"><span aria-hidden="true">&#128274;</span><span class="sr">Picked, hidden until kickoff</span></td>`; P[i]++; return; }
+      if (o === 'N') { cells += `<td class="${cc(p, 'none')}"><span aria-hidden="true">\u2014</span><span class="sr">No pick</span></td>`; N[i]++; return; }
       if (o === 'P') P[i]++; else if (o === 'W') W[i]++; else if (o === 'L') L[i]++;
       cells += pickCell(g, ab, o, cc(p), lone[g.id] === p);
     });
-    rows += `<tr><td class="gm">${gameCell(g)}</td>${cells}</tr>`;
+    rows += `<tr><td class="gm" role="rowheader">${gameCell(g)}</td>${cells}</tr>`;
   }
-  const sum = (cls, label, arr) => `<tr class="sum ${cls}"><td>${label}</td>${arr.map((v, i) => `<td class="${cc(cols[i])}"><span data-roll="s${cls}${esc(cols[i])}">${v}</span></td>`).join('')}</tr>`;
+  const sum = (cls, label, arr) => `<tr class="sum ${cls}"><td role="rowheader">${label}</td>${arr.map((v, i) => `<td class="${cc(cols[i])}"><span data-roll="s${cls}${esc(cols[i])}">${v}</span></td>`).join('')}</tr>`;
   rows += sum('c', 'Right', W) + sum('w', 'Wrong', L) + sum('p', 'To come', P) + sum('n', 'No pick', N);
   // the names stay at the top while the table scrolls; tap one to compare their picks with yours
   $('#sctable').innerHTML = `<thead><tr><th>Game</th>${cols.map(p => `<th class="${cc(p)}"${gold.has(p) ? ` title="Won ${esc(period.label)}"` : ''}>${badges(p)}` + (p === me ? esc(p)
@@ -1982,7 +2104,7 @@ function pickCell(g, ab, o, more = '', lone = false) {
   const say = ({W: ', right', L: ', wrong', T: ', a tie'}[o] || '') + (lone ? ', the only one to pick it' : '');
   return `<td class="pk${o === 'W' ? ' ok' : o === 'L' ? ' bad' : ''}${o && landing.has(g.id) ? ' land' : ''}${lone ? ' lone' : ''}${more ? ' ' + more : ''}" style="--c:${esc(t.color)};--fg:${contrast(t.color)}">` +
     (lone ? `<span class="wolf" title="Lone wolf: nobody else picked ${esc(ab)}" aria-hidden="true">\u26A1</span>` : '') +
-    `<span class="in">${t.logo ? `<img src="${esc(lightLogo(t.logo))}" alt="" loading="lazy">` : `<b>${esc(ab)}</b>`}${res}</span><span class="sr">${esc(ab + say)}</span></td>`;
+    `<span class="in" aria-hidden="true">${t.logo ? `<img src="${esc(lightLogo(t.logo))}" alt="" loading="lazy">` : `<b>${esc(ab)}</b>`}${res}</span><span class="sr">${esc(ab + say)}</span></td>`;
 }
 function renderNote() {
   const t = mine(profile) && isOut(profile) ? "<b>You're set aside in this league.</b> Your picks are kept, but you can't make new ones until the administrator brings you back."
@@ -2834,8 +2956,8 @@ function cfpBracketHtml() {
 
 const C_picked = () => K ? K.ORDER.filter(k => cfpPicksOf(null)[k]).length : 0;
 /** Before Selection Sunday: what the bracket challenge is, above the projected bracket. */
-const cfpIntro = () => `<div class="howto cfpintro"><h3>The bracket challenge</h3><p>When the 12 playoff teams are announced on Selection Sunday, ` +
-  `you'll pick the winner of every playoff game here and compete with your league on Standings. Until then, this is what the playoff would look like if the season ended this week.</p>` +
+const cfpIntro = () => `<div class="howto cfpintro"><h3>The bracket challenge</h3><p>Pick every playoff game once the 12 teams are announced on Selection Sunday. ` +
+  `Until then, here's the playoff if the season ended this week.</p>` +
   `<div class="row"><button type="button" class="btn alt" data-help="cfp">How it works</button></div></div>`;
 /** Once the bracket is set, the first time you open it: how it works, then Start my bracket. */
 function cfpStartHtml() {
@@ -3022,7 +3144,7 @@ function treeHtml(br, picks, {editable = false, sc = null, stats = false, proj =
   };
   const col = (title, ks) => `<div class="tcol"><h5>${title}</h5><div class="tbs">${ks.map(box).join('')}</div></div>`;
   const ch = !proj && picks.f && br.teams[picks.f];
-  return `<div class="tree edgy"><svg class="tlines" aria-hidden="true"></svg>${col('First Round', ['r1', 'r2', 'r3', 'r4'])}${col('Quarterfinals', ['q1', 'q2', 'q3', 'q4'])}` +
+  return `<div class="tree edgy" tabindex="0" role="region" aria-label="Bracket"><svg class="tlines" aria-hidden="true"></svg>${col('First Round', ['r1', 'r2', 'r3', 'r4'])}${col('Quarterfinals', ['q1', 'q2', 'q3', 'q4'])}` +
     `${col('Semifinals', ['s1', 's2'])}${col('Championship', ['f'])}<div class="tcol"><h5>Champion</h5><div class="tbs"><div class="tch" data-slot="champ"${ch ? ` style="--c:${esc(ch.color || '#334155')}"` : ''}>` +
     (ch ? `${ch.logo ? `<img src="${esc(L(ch.logo))}" alt="">` : ''}<b>${esc(ch.name)}</b><span>#${ch.seed} seed</span>` : `<b>${proj ? 'TBD' : '—'}</b>`) + '</div></div></div></div>';
 }
@@ -3700,12 +3822,13 @@ function renderSetValues() {
   v('names', namesCfg().on ? 'On' : 'Off');
   v('sending', ns.paused ? 'Paused' : '', ns.paused);
   v('cfp', cfp.s.on ? 'On' : 'Off');
-  v('rules', rulesState === false ? 'Out of date' : rulesState ? 'Up to date' : '', rulesState === false);
+  v('rules', rulesState === false ? 'Out of date' : signupState ? 'Sign-up is on' : rulesState ? 'Up to date' : '', rulesState === false || !!signupState);
   const bk = backupList(), lastBk = bk.length ? bk[0][1].t : 0;
   v('backups', backups === 'rules' ? 'Needs the latest rules' : !backups || backups === 'offline' ? '' : lastBk ? 'Last ' + ago(lastBk) : 'None yet',
     backups === 'rules' || (backups && typeof backups === 'object' && Date.now() - lastBk > 2 * 86400e3));
   const todo = [{done: profiles.length > 1, label: 'Add your players', page: 'add'}, {done: !!savedEmail, label: 'Add your email', page: 'account'},
-    ...(rulesState === null ? [] : [{done: rulesState, label: 'Install the database rules', page: 'rules'}])];
+    ...(rulesState === null ? [] : [{done: rulesState, label: 'Install the database rules', page: 'rules'}]),
+    ...(signupState ? [{done: false, label: 'Switch off public sign-up', page: 'rules'}] : [])];
   const show = todo.some(t => !t.done);
   $('#setcheck').classList.toggle('hide', !show);
   if (show) $('#setchecklist').innerHTML = todo.map(t => `<button type="button" class="setrow${t.done ? ' done' : ''}" data-open="${t.page}">` +
@@ -4374,7 +4497,7 @@ function openWeekList() {
     if (!ps.length) return '';
     return `<h4>${name}</h4><div class="wkgrid${type === 2 ? ' reg' : ''}">` + ps.map(p => {
       const key = `${season}-${p.type}-${p.week}`, label = type === 2 ? String(p.week) : p.label.replace('Conference Championship', 'Conf. Championship');
-      return `<button type="button" data-jump="${PERIODS.indexOf(p)}" class="${p === period ? 'on' : ''}${key === live.key ? ' now' : ''}" aria-label="${esc(p.label)}${key === live.key ? ', this week' : ''}${mineWeeks.has(key) ? ', you have picks' : ''}">` +
+      return `<button type="button" data-jump="${PERIODS.indexOf(p)}" class="${p === period ? 'on' : ''}${key === live.key ? ' now' : ''}" aria-label="${esc(type === 2 ? p.label : label)}${key === live.key ? ', this week' : ''}${mineWeeks.has(key) ? ', you have picks' : ''}">` +
         `${esc(label)}${mineWeeks.has(key) ? '<i class="dot"></i>' : ''}</button>`;
     }).join('') + '</div>';
   }).join('');
@@ -4430,8 +4553,8 @@ function compareHtml(other, key) {
   if (!k) return html + '<p class="muted">No picks to compare yet this season.</p>';
   const rows = weekGames(k).map(g => {
     const a = picks[`${me}|${k}|${g.id}`], b = picks[`${other}|${k}|${g.id}`];
-    const cell = (ab, hid) => ab ? pickCell(g, ab, resultOf(ab, g)) : `<td class="none">${hid ? '&#128274;<span class="sr">Hidden until kickoff</span>' : '\u2014'}</td>`;
-    return `<tr${a && b && a !== b ? ' class="diff"' : ''}><td class="gm">${gameCell(g)}</td>${cell(a)}${cell(b, hidden[`${other}|${k}|${g.id}`])}</tr>`;
+    const cell = (ab, hid) => ab ? pickCell(g, ab, resultOf(ab, g)) : `<td class="none">${hid ? '<span aria-hidden="true">&#128274;</span><span class="sr">Hidden until kickoff</span>' : '<span aria-hidden="true">\u2014</span><span class="sr">No pick</span>'}</td>`;
+    return `<tr${a && b && a !== b ? ' class="diff"' : ''}><td class="gm" role="rowheader">${gameCell(g)}</td>${cell(a)}${cell(b, hidden[`${other}|${k}|${g.id}`])}</tr>`;
   }).join('');
   const label = (PERIODS.find(p => `${season}-${p.type}-${p.week}` === k) || {}).label || weekLabel(k);
   return html + `<div class="wkpick"><button type="button" class="iconbtn" data-cwk="${i - 1}" aria-label="Earlier week"${i <= 0 ? ' disabled' : ''}>\u2039</button>` +
@@ -4749,6 +4872,7 @@ $('#csbox').addEventListener('change', () => saveCfpSettings());
 $('#arsave').onclick = saveArchive;
 $('#arcsv').onclick = downloadCsv;
 $('#bknow').onclick = backupNow;
+$('#oslist').addEventListener('click', e => { const d = e.target.closest('[data-osdl]'); if (d && !d.disabled) downloadOffsite(d.dataset.osdl, d); });
 $('#bklist').addEventListener('click', e => {
   const r = e.target.closest('[data-bkrestore]'); if (r && !r.disabled) { askRestore(r.dataset.bkrestore); return; }
   const d = e.target.closest('[data-bkdl]'); if (d && !d.disabled) downloadBackup(d.dataset.bkdl, d);
@@ -4790,7 +4914,7 @@ function hidePasswords() {
 document.addEventListener('click', e => {                 // Show / Hide on a password box
   const b = e.target.closest('[data-show]'); if (!b) return;
   const i = document.getElementById(b.dataset.show), show = i.type === 'password';
-  i.type = show ? 'text' : 'password'; b.textContent = show ? 'Hide' : 'Show';
+  i.type = show ? 'text' : 'password'; swapIn(b, show ? 'Hide' : 'Show');           // the word blurs from one to the other
   b.setAttribute('aria-pressed', String(show)); b.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
 });
 $('#acctbtn').onclick = () => {

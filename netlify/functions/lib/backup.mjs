@@ -12,6 +12,9 @@
 // last. Not in it: login details, phone notification subscriptions, password reset links, sent-email records, the
 // activity log, kickoff times (saved again from ESPN) and each player's notification choices.
 
+import {getStore} from '@netlify/blobs';
+import {removeAll} from './batch.mjs';
+
 export const KEEP_DAYS = 30;                           // copies older than this are deleted...
 export const KEEP_MIN = 5;                             // ...but the newest few are always kept
 const DAY = 86400e3;
@@ -71,10 +74,7 @@ export async function dailyBackup(q, {seasons = [], now = Date.now(), force = fa
   const index = (await q('GET', '/backupIndex')) || {};
   const last = Math.max(0, ...Object.values(index).filter(e => e && e.by === 'auto').map(e => +e.t || 0));
   const made = now - last >= DAY - 20 * 60e3 ? await makeBackup(q, {by: 'auto', seasons, now}) : null;
-  for (const id of expired(index, now)) {
-    await q('DELETE', `/backups/${id}`);
-    await q('DELETE', `/backupIndex/${id}`);
-  }
+  await removeAll(q, expired(index, now).flatMap(id => [`backups/${id}`, `backupIndex/${id}`]));   // one request
   return made;
 }
 
@@ -87,4 +87,47 @@ export function restorePatch(data, lg) {
   const patch = {[`leagues/${lg}`]: league};
   for (const [season, c] of Object.entries((data && data.cfp) || {})) patch[`cfp/${season}/brackets/${lg}`] = (((c || {}).brackets) || {})[lg] || null;
   return patch;
+}
+
+// ---------------------------------------------------------------- offsite copies
+// The copies above live in the same Firebase database as everything else, so they can't help if the database itself
+// is lost (deleted by mistake, the Firebase project closed, the account locked). Once a week the scheduled job also
+// saves a copy in Netlify's own storage (Netlify Blobs, store "pickem-backups"), outside Firebase. It keeps the newest
+// OFFSITE_KEEP and never one older than KEEP_DAYS, so something deleted from the app is gone from these too within
+// 30 days. The administrator lists and downloads them in Settings > Backups; a download is the same shape as the
+// database, ready for Firebase's "Import JSON" (README.md, "If the database is lost").
+export const OFFSITE_KEEP = 4, OFFSITE_EVERY_DAYS = 7;
+
+/** The Netlify Blobs store for offsite copies, or null where there is none (running outside Netlify, or in tests). */
+export function offsiteStore() {
+  try { return getStore('pickem-backups'); } catch (e) { return null; }
+}
+
+/** The copies in the offsite store, newest first: [{id, t}], with {size, leagues} too when meta is asked for.
+ *  store: a Netlify Blobs store (or a test stand-in). */
+export async function offsiteList(store, {meta = false} = {}) {
+  const {blobs = []} = await store.list();
+  const list = blobs.map(b => b.key).filter(k => ID.test(k)).sort().reverse().map(id => ({id, t: Date.parse(id)}));
+  if (meta) await Promise.all(list.map(async c => {
+    const m = ((await store.getMetadata(c.id).catch(() => null)) || {}).metadata || {};
+    c.size = +m.size || 0; c.leagues = m.leagues || {};
+  }));
+  return list;
+}
+
+/** The scheduled job's weekly offsite copy (it looks once an hour), then deletes those past keeping. Returns the new
+ *  copy {id, size}, or null. */
+export async function offsiteBackup(q, store, {seasons = [], now = Date.now(), force = false} = {}) {
+  if (!force && new Date(now).getUTCMinutes() >= 15) return null;
+  const have = await offsiteList(store);
+  let made = null;
+  if (!have.length || now - have[0].t >= OFFSITE_EVERY_DAYS * DAY - 20 * 60e3) {
+    // with the kickoff times too: imported into an empty database, they keep every old pick locked straight away
+    const data = {...await snapshot(q, seasons), kickoffs: await q('GET', '/kickoffs')}, id = backupId(now), size = JSON.stringify(data).length;
+    await store.setJSON(id, data, {metadata: {t: now, size, leagues: summarize(data)}});
+    made = {id, t: now, size};
+    have.unshift({id, t: now});
+  }
+  for (const [i, c] of have.entries()) if (i >= OFFSITE_KEEP || now - c.t > KEEP_DAYS * DAY) await store.delete(c.id);
+  return made;
 }

@@ -5,11 +5,13 @@
 //       puts that league back the way it was in the copy. A copy of everything as it is now is saved first, so a
 //       restore can itself be undone (restore that copy).
 // Both take "key", the tap's idempotency key (lib/once.mjs): a retry after a lost answer gets the first answer again.
+//   {"idToken": "...", "action": "offsite"}                                   the weekly copies kept outside Firebase
+//   {"idToken": "...", "action": "offsite-get", "id": "2026-12-05T09:15:03Z"}  one of them, to download
 // Copies are saved as the mailer login (the rules let it add a copy, never change one); a restore writes with the
 // service account, because it puts back picks the rules would refuse (games that have kicked off).
 import {caller, signInMailer, database, logEvent, missingDbSettings} from './lib/pickem.mjs';
 import {adminReady, adminDb} from './lib/admin.mjs';
-import {makeBackup, restorePatch, ID} from './lib/backup.mjs';
+import {makeBackup, restorePatch, ID, offsiteStore, offsiteList, OFFSITE_KEEP} from './lib/backup.mjs';
 import {once} from './lib/once.mjs';
 import {cfpSeason} from '../../phone-app/cfp-core.js';
 
@@ -21,6 +23,16 @@ export default async req => {
   const {idToken, action, id, league, key} = await req.json().catch(() => ({}));
   const me = await caller(idToken);
   if (!me.admin) return reply({error: 'Only the administrator can do this.'}, 403);
+  if (action === 'offsite' || action === 'offsite-get') {         // Netlify's own storage: no database needed
+    const store = offsiteStore();
+    if (!store) return reply({ok: true, ready: false, copies: []});
+    try {
+      if (action === 'offsite') return reply({ok: true, ready: true, keep: OFFSITE_KEEP, copies: await offsiteList(store, {meta: true})});
+      if (!ID.test(String(id || ''))) return reply({error: 'Choose a copy.'}, 400);
+      const data = await store.get(String(id), {type: 'json'});
+      return data ? reply({ok: true, data}) : reply({error: 'That copy is no longer there.'}, 404);
+    } catch (e) { return reply({error: "Couldn't reach Netlify's storage: " + e.message}, 502); }
+  }
   if (missingDbSettings().length) return reply({error: 'Netlify is missing ' + missingDbSettings().join(', ') + '.'}, 503);
   const seasons = [cfpSeason() - 1, cfpSeason()];
   let q;

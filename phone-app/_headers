@@ -9,3 +9,9 @@
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
   Strict-Transport-Security: max-age=31536000
   Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.espncdn.com; connect-src 'self' https://*.firebaseio.com wss://*.firebaseio.com https://*.firebasedatabase.app https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://site.api.espn.com; manifest-src 'self'; worker-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+
+# The font never changes (if it ever does, give the new file a new name), so phones keep it for a year without asking
+# again. Everything else keeps Netlify's default: checked on each visit, which costs little because Netlify answers
+# "unchanged" and compresses what it does send.
+/fonts/*
+  Cache-Control: public, max-age=31536000, immutable

@@ -1,7 +1,7 @@
 // Backups and restoring a league: netlify/functions/lib/backup.mjs
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {backupId, ID, snapshot, summarize, makeBackup, expired, dailyBackup, restorePatch, KEEP_MIN} from '../netlify/functions/lib/backup.mjs';
+import {backupId, ID, snapshot, summarize, makeBackup, expired, dailyBackup, restorePatch, KEEP_MIN, offsiteBackup, offsiteList, OFFSITE_KEEP} from '../netlify/functions/lib/backup.mjs';
 
 const DAY = 86400e3, NOW = Date.parse('2026-12-05T09:05:00Z');
 
@@ -15,9 +15,13 @@ function fakeDb(root) {
     const ks = parts(path);
     let o = root;
     if (method === 'GET') { for (const k of ks) o = o == null ? undefined : o[k]; return o === undefined ? null : structuredClone(o); }
-    for (const k of ks.slice(0, -1)) o = o[k] && typeof o[k] === 'object' ? o[k] : (o[k] = {});
-    if (method === 'DELETE') delete o[ks[ks.length - 1]];
-    else o[ks[ks.length - 1]] = stamp(structuredClone(body));
+    const put = (keys, v) => {                       // v null: delete, like the database
+      let at = root;
+      for (const k of keys.slice(0, -1)) at = at[k] && typeof at[k] === 'object' ? at[k] : (at[k] = {});
+      if (v === null || v === undefined) delete at[keys[keys.length - 1]]; else at[keys[keys.length - 1]] = stamp(structuredClone(v));
+    };
+    if (method === 'PATCH') for (const [k, v] of Object.entries(body)) put([...ks, ...parts(k)], v);   // each key may be a path
+    else put(ks, method === 'DELETE' ? null : body);
     return null;
   };
   return {q, calls, root};
@@ -108,4 +112,32 @@ test('restoring puts the whole league and its brackets back, in one update', asy
   assert.equal(restorePatch(copy, 'newer'), null, 'a league that wasn\'t in the copy can\'t be restored from it');
   const noBrackets = restorePatch({...copy, cfp: {2026: {lock: 5, brackets: {}}}}, 'family');
   assert.equal(noBrackets['cfp/2026/brackets/family'], null, 'brackets made since the copy are cleared, as they were');
+});
+
+/** Netlify Blobs in memory: list, setJSON with metadata, getMetadata, get, delete. */
+function fakeStore(keys = []) {
+  const m = new Map(keys.map(k => [k, {data: {}, metadata: {t: Date.parse(k), size: 1}}]));
+  return {m, list: async () => ({blobs: [...m.keys()].map(key => ({key, etag: 'e'}))}), setJSON: async (k, data, {metadata} = {}) => { m.set(k, {data, metadata}); },
+    getMetadata: async k => m.has(k) ? {metadata: m.get(k).metadata} : null, get: async k => m.has(k) ? m.get(k).data : null, delete: async k => { m.delete(k); }};
+}
+
+test('offsite copies: one a week outside Firebase, the newest four kept, none past 30 days', async () => {
+  const {q} = fakeDb(sample()), week = 7 * DAY;
+  const store = fakeStore();
+  const first = await offsiteBackup(q, store, {now: NOW});
+  assert.equal(first.id, backupId(NOW));
+  assert.deepEqual(Object.keys(store.m.get(first.id).data).sort(), ['access', 'cfp', 'emails', 'kickoffs', 'leagues', 'settings']);
+  assert.deepEqual(store.m.get(first.id).metadata.leagues.family, {players: 2, picks: 3});
+  assert.equal(await offsiteBackup(q, store, {now: NOW + 3 * DAY}), null, 'not again within the week');
+  assert.equal(await offsiteBackup(q, store, {now: NOW + week + 30 * 60e3}), null, 'only in the first quarter of an hour');
+  for (let i = 1; i <= 5; i++) assert.ok(await offsiteBackup(q, store, {now: NOW + i * week}), 'week ' + i);
+  const ids = (await offsiteList(store)).map(c => c.id);
+  assert.equal(ids.length, OFFSITE_KEEP);
+  assert.equal(ids[0], backupId(NOW + 5 * week));
+  const old = fakeStore(['2026-10-01T09:00:00Z']);
+  await offsiteBackup(q, old, {now: NOW});                      // a copy from 65 days ago goes, even with few copies
+  assert.deepEqual((await offsiteList(old)).map(c => c.id), [backupId(NOW)]);
+  const listed = await offsiteList(store, {meta: true});
+  assert.equal(listed[0].leagues.family.players, 2);
+  assert.ok(listed[0].size > 10);
 });

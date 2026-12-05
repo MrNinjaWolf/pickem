@@ -1,7 +1,11 @@
 # Runs the tests on every pull request and on main:
-# - unit tests (the shared Pick'Em logic, the CFP bracket, reminder timing): npm test
+# - unit tests (the shared Pick'Em logic, the CFP bracket, reminder timing, the server functions' own checks), failing
+#   if they cover less of the code than before: npm run coverage
 # - the database security rules, against Firebase's database emulator: npm run test:rules
 # - known security problems in the packages the server uses: npm audit (high and critical only)
+# - every page of the app in a browser, dark and light, with ESPN's saved answers and the clock set to when they were
+#   saved: no page wider than the screen, no player name read as HTML, no console errors, and axe-core's
+#   accessibility checks (tests/visual/shoot.mjs --replay). The pictures are kept as a download on the run's page.
 name: Tests
 on:
   pull_request:
@@ -18,7 +22,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm test
+      - run: npm run coverage
       - run: npm audit --omit=dev --audit-level=high
 
   rules:
@@ -37,3 +41,24 @@ jobs:
       # Test-only tools, installed without changing package.json (Netlify doesn't need them)
       - run: npm install --no-save firebase-tools@15.36.0 @firebase/rules-unit-testing@6.0.0 firebase@13.2.0
       - run: npx firebase emulators:exec --only database --project demo-pickem "node --test tests/rules/rules.test.mjs"
+
+  screens:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Test-only tools, installed without changing package.json
+      - run: npm install --no-save playwright@1.63.0 axe-core@4.14.1
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/visual/shoot.mjs --replay --settings
+      - run: node tests/visual/shoot.mjs --replay --settings --light
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: tests/visual/out/
+          retention-days: 14

@@ -9,6 +9,8 @@
 //   GMAIL_APP_PASSWORD      a Gmail app password for that address
 import nodemailer from 'nodemailer';
 import {vapidKeys, pushTo} from './push.mjs';
+import {removeAll} from './batch.mjs';
+import crypto from 'node:crypto';
 import {bracketFrom, leaderboard, cfpSeason, ORDER, ROUND_NAMES, SCORING} from '../../../phone-app/cfp-core.js';
 import {ESPN_NFL, periodsFrom, periodOrder as order, parseGame, winner, computeStandings, weekOrder, readRanking, ranks, fmtScore, rankBy, weekWinners,
   weekPlaces, weekAwards, extraOn, inactiveIn} from '../../../phone-app/pickem-core.js';
@@ -38,9 +40,23 @@ const testing = () => !!(testOnly('ESPN_BASE') || testOnly('PICKEM_AUTH_BASE') |
 const now = () => E('PICKEM_NOW') && testing() ? Date.parse(E('PICKEM_NOW')) : Date.now();
 export const appUrl = () => E('APP_URL') || E('URL') || 'https://dak-nfl.netlify.app';
 
+// ---------------------------------------------------------------- calls to other services
+/** How long each outside service gets before a call gives up, in ms. Netlify stops an ordinary function after 10
+ *  seconds, so one slow service fails that call with a clear message instead of the whole request hanging; the
+ *  scheduled job skips what failed and tries again on its next run, 15 minutes later. */
+export const TIMEOUT = {firebase: 8000, espn: 8000, mail: 15000};      // push: lib/push.mjs
+/** fetch() that gives up after ms, saying which service didn't answer. */
+export async function fetchWithin(url, opts, ms, what) {
+  try { return await fetch(url, {...opts, signal: AbortSignal.timeout(ms)}); }
+  catch (e) {
+    if (e && (e.name === 'TimeoutError' || e.name === 'AbortError')) throw new Error(`${what} did not answer within ${ms / 1000} seconds`);
+    throw e;
+  }
+}
+
 // ---------------------------------------------------------------- Firebase
 async function post(url, body) {
-  const r = await fetch(url, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(body)});
+  const r = await fetchWithin(url, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(body)}, TIMEOUT.firebase, 'Firebase sign-in');
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error((j.error && j.error.message) || 'HTTP ' + r.status);
   return j;
@@ -77,8 +93,8 @@ export function database(token) {
   const base = E('PICKEM_DB_URL').replace(/\/+$/, ''), ns = E('PICKEM_DB_NS');
   return async (method, path, body, params) => {
     const qs = new URLSearchParams({...(params || {}), auth: token, ...(ns ? {ns} : {})});
-    const r = await fetch(`${base}${path}.json?${qs}`, {
-      method, headers: body === undefined ? {} : {'content-type': 'application/json'}, body: body === undefined ? undefined : JSON.stringify(body)});
+    const r = await fetchWithin(`${base}${path}.json?${qs}`, {
+      method, headers: body === undefined ? {} : {'content-type': 'application/json'}, body: body === undefined ? undefined : JSON.stringify(body)}, TIMEOUT.firebase, 'The database');
     if (!r.ok) throw new Error(`database ${method} ${path}: HTTP ${r.status}`);
     return r.json();
   };
@@ -86,7 +102,7 @@ export function database(token) {
 
 // ---------------------------------------------------------------- ESPN
 async function espn(query) {
-  const r = await fetch(`${ESPN()}/scoreboard?limit=100${query}`);
+  const r = await fetchWithin(`${ESPN()}/scoreboard?limit=100${query}`, {}, TIMEOUT.espn, 'ESPN');
   if (!r.ok) throw new Error('ESPN HTTP ' + r.status);
   return r.json();
 }
@@ -132,7 +148,8 @@ export async function nearbyWeeks() {
 // ---------------------------------------------------------------- email
 /** The Gmail connection. pool: reuse a few connections for many emails (close() it when done). */
 export function mailer({pool = false} = {}) {
-  const many = pool ? {pool: true, maxConnections: 3} : {};
+  const many = {...(pool ? {pool: true, maxConnections: 3} : {}),        // and give up on a server that stops answering
+    connectionTimeout: TIMEOUT.mail, greetingTimeout: TIMEOUT.mail, socketTimeout: TIMEOUT.mail * 2};
   if (testOnly('SMTP_HOST')) return nodemailer.createTransport({...many, host: testOnly('SMTP_HOST'), port: +E('SMTP_PORT') || 25, secure: false, ignoreTLS: true});
   return nodemailer.createTransport({...many, service: 'gmail', auth: {user: E('GMAIL_USER'), pass: E('GMAIL_APP_PASSWORD').replace(/\s+/g, '')}});
 }
@@ -313,29 +330,35 @@ function remindEmail(d, r, w, slot, t) {
   return {subject, title: `Don't forget your ${w.label} picks`, lines};
 }
 
-/** Once a day: removes records nobody needs any more, so the database doesn't grow forever. */
+/** Once a day: removes records nobody needs any more, so the database doesn't grow forever. Everything due goes in
+ *  one request (lib/batch.mjs) instead of one per record. */
 async function tidyUp(q, kick, t, log) {
   const last = await q('GET', '/mail/cleaned').catch(() => null);
   if (last && t - last < 86400e3) return;
   try {
-    const old = t - 60 * 86400e3;
+    const gone = [], old = t - 60 * 86400e3;
     for (const [key, games] of Object.entries(kick || {})) {
       const times = Object.values(games || {}).filter(x => typeof x === 'number');
-      if (times.length && Math.max(...times) < old) {
-        // Kickoff times are kept: the database rules use them to keep old picks locked.
-        for (const path of [`/mail/sent/${key}`, `/mail/final/${key}`]) await q('DELETE', path).catch(() => {});
-      }
+      // Kickoff times are kept: the database rules use them to keep old picks locked.
+      if (times.length && Math.max(...times) < old) gone.push(`mail/sent/${key}`, `mail/final/${key}`, `teams/${key}`);
     }
-    for (const [h, r] of Object.entries((await q('GET', '/resets')) || {})) if (!r || !(r.exp > t)) await q('DELETE', `/resets/${h}`);
-    for (const [u, ts] of Object.entries((await q('GET', '/resetlog')) || {})) if (t - ts > 86400e3) await q('DELETE', `/resetlog/${u}`);
-    for (const [id, e] of Object.entries((await q('GET', '/log')) || {})) if (!e || t - e.t > 180 * 86400e3) await q('DELETE', `/log/${id}`);
+    const [resets, resetlog, events, errors] = await Promise.all(['/resets', '/resetlog', '/log', '/errors'].map(p =>
+      q('GET', p).catch(e => { if (p === '/errors') return null; throw e; })));     // /errors: older rules
+    for (const [h, r] of Object.entries(resets || {})) if (!r || !(r.exp > t)) gone.push(`resets/${h}`);
+    for (const [u, ts] of Object.entries(resetlog || {})) if (t - ts > 86400e3) gone.push(`resetlog/${u}`);
+    for (const [id, e] of Object.entries(events || {})) if (!e || t - e.t > 180 * 86400e3) gone.push(`log/${id}`);
+    for (const [id, e] of Object.entries(errors || {})) if (!e || t - e.t > ERRORS_KEEP_DAYS * 86400e3) gone.push(`errors/${id}`);
+    const n = await removeAll(q, gone);
     await q('PUT', '/mail/cleaned', t);
-    log('old records tidied up');
+    log(`old records tidied up (${n} removed)`);
   } catch (e) { log('could not tidy up old records: ' + e.message); }
 }
 
-/** Saves each game's kickoff time, so the database refuses a pick (or a change to one) once its game has started. */
-async function saveKickoffs(q, weeks, kick, log) {
+/** Saves each game's kickoff time, so the database refuses a pick (or a change to one) once its game has started.
+ *  teams (the saved /teams, when given): also saves the two teams in each game, so the database only accepts a pick
+ *  of one of them. */
+async function saveKickoffs(q, weeks, kick, log, teams = null) {
+  const abbr = /^[A-Z]{2,4}$/;
   for (const w of weeks) {
     const have = kick[w.key] || {}, changed = {};
     for (const g of w.games) { const k = Date.parse(g.date); if (!isNaN(k) && have[g.id] !== k) changed[g.id] = k; }
@@ -343,16 +366,26 @@ async function saveKickoffs(q, weeks, kick, log) {
       try { await q('PATCH', `/kickoffs/${w.key}`, changed); kick[w.key] = {...have, ...changed}; log(`kickoff times saved for ${w.label}`); }
       catch (e) { log(`could not save kickoff times for ${w.label}: ${e.message}`); }
     }
+    if (!teams) continue;
+    const had = teams[w.key] || {}, now = {};
+    for (const g of w.games) {
+      const a = g.away.abbr, h = g.home.abbr, was = had[g.id] || {};
+      if (abbr.test(a) && abbr.test(h) && /^\d{1,12}$/.test(g.id) && (was.a !== a || was.h !== h)) now[g.id] = {a, h};
+    }
+    if (Object.keys(now).length) {
+      try { await q('PATCH', `/teams/${w.key}`, now); teams[w.key] = {...had, ...now}; }
+      catch (e) { log(`could not save the teams for ${w.label} (install the latest database rules): ${e.message}`); }
+    }
   }
 }
 /** The part of a run that needs only the database settings: kickoff times (picks lock at kickoff), the CFP bracket
  *  lock and the daily tidy-up. Used when Gmail isn't set up yet, so the database still locks picks. */
 export async function keepLocks({log = console.log} = {}) {
   const q = database(await signInMailer()), t = now();
-  const weeks = await nearbyWeeks();
-  const kick = (await q('GET', '/kickoffs').catch(() => null)) || {};
-  await saveKickoffs(q, weeks, kick, log);
-  await tidyUp(q, kick, t, log);
+  const weeks = await nearbyWeeks().catch(e => { log(`${e.message}; trying again next run`); return []; });
+  const [kick, teams] = await Promise.all(['/kickoffs', '/teams'].map(p => q('GET', p).catch(() => null)));
+  await saveKickoffs(q, weeks, kick || {}, log, teams || {});
+  await tidyUp(q, kick || {}, t, log);
   try {
     if (readCfpSettings(await q('GET', '/settings/cfp').catch(() => null)).on) {
       const {season, br} = await cfpBracket(t);
@@ -391,13 +424,13 @@ async function loadLeagues(q, season) {
 }
 /** Loads everything a run needs. season: whose picks to load (from the weeks ESPN lists now). */
 async function loadState(q, season) {
-  const [access, emails, leagues, sent, kick, subs, settings, final, prefs] = await Promise.all([
+  const [access, emails, leagues, sent, kick, subs, settings, final, prefs, teams] = await Promise.all([
     ...['/access', '/emails'].map(p => q('GET', p).catch(() => null)), loadLeagues(q, season),
-    ...['/mail/sent', '/kickoffs', '/push', '/settings/notify', '/mail/final', '/prefs'].map(p => q('GET', p).catch(() => null))]);
+    ...['/mail/sent', '/kickoffs', '/push', '/settings/notify', '/mail/final', '/prefs', '/teams'].map(p => q('GET', p).catch(() => null))]);
   const d = {access: access || {}, emails: emails || {}, leagues: leagues || {}, sent: sent || {}, prefs: prefs || {}};
   const phones = Object.entries(subs || {}).filter(([, s]) => s && Object.keys(s).length)
     .map(([user, s]) => ({user, subs: s, leagues: leaguesOf(d, user)})).filter(p => p.leagues.length);
-  return {d, kick: kick || {}, phones, s: readSettings(settings), final: final || {}};
+  return {d, kick: kick || {}, teams: teams || {}, phones, s: readSettings(settings), final: final || {}};
 }
 
 const seasonOf = weeks => weeks.length ? weeks[0].key.split('-')[0] : null;
@@ -409,13 +442,17 @@ export async function runOnce({transport, log = console.log} = {}) {
 }
 async function runPass(transport, log) {
   const q = database(await signInMailer());
-  const weeks = await nearbyWeeks();
-  const {d, kick, phones, s, final} = await loadState(q, seasonOf(weeks));
+  const weeks = await nearbyWeeks().catch(async e => {            // ESPN is down: the CFP part and the tidy-up still run
+    log(`${e.message}; trying again next run`);
+    await reportProblem(q, 'server', 'Scheduled job: ' + e.message);
+    return [];
+  });
+  const {d, kick, teams, phones, s, final} = await loadState(q, seasonOf(weeks));
   const people = recipients(d), t = now();
   const opts = {fromName: s.fromName, note: s.note};
   let count = 0;
 
-  await saveKickoffs(q, weeks, kick, log);
+  await saveKickoffs(q, weeks, kick, log, teams);
   await tidyUp(q, kick, t, log);
   if (s.paused) { log('emails and notifications are paused (Admin tab)'); return 0; }
 
@@ -547,6 +584,40 @@ export async function logEvent(q, who, what) {
   try { await q('POST', '/log', {t: Date.now(), who: String(who).slice(0, 40), what: String(what).slice(0, 300)}); } catch (e) { /* the log is best effort */ }
 }
 
+// ---------------------------------------------------------------- problems (Settings > Activity)
+// Errors in the app (sent by phones to /api/report) and in the scheduled job, so the administrator sees what broke
+// without anyone having to describe it. Kept 14 days under /errors/<day>-<hash>: the same problem on the same day is
+// one record with a count. Nothing personal goes in: no login, email address, IP address or long token, and no part
+// of a web address after "?", and no player or login in a database path (scrub() takes them out).
+export const ERRORS_KEEP_DAYS = 14, ERRORS_PER_DAY = 200;
+/** A message with anything personal taken out, at most 300 characters. */
+export function scrub(text) {
+  return String(text || '').replace(/[\r\n\t]+/g, ' ')
+    .replace(/[^\s@:/]+@[^\s@]+\.[a-z]{2,}/gi, '[email]')
+    .replace(/(https?:\/\/[^\s?#]+)[?#][^\s:)]*/gi, '$1')
+    .replace(/(\/(?:emails|push|prefs|resetlog|access|profiles|names|brackets|inactive|start)\/)[^/\s:]+/g, '$1…')
+    .replace(/(\/picks\/[^/\s]+\/)[^/\s:]+/g, '$1…')
+    .replace(/\b\d{1,3}(\.\d{1,3}){3}\b/g, '[ip]')
+    .replace(/[A-Za-z0-9_\-.~+/=]{32,}/g, '[…]')
+    .trim().slice(0, 300);
+}
+/** Records a problem. where: 'app' or 'server'; what: the message (scrubbed here); page: which part of the app. Best
+ *  effort: never throws. Returns false when it couldn't be recorded (older rules, or today's limit reached). */
+export async function reportProblem(q, where, what, page = '', t = Date.now()) {
+  try {
+    const msg = scrub(what), pg = String(page || '').replace(/[^a-z0-9 -]/gi, '').slice(0, 30);
+    if (!msg) return false;
+    const day = new Date(t).toISOString().slice(0, 10).replace(/-/g, '');
+    const id = `${day}-${crypto.createHash('sha256').update(`${where}|${pg}|${msg}`).digest('hex').slice(0, 12)}`;
+    const was = await q('GET', `/errors/${id}`);
+    if (was) { await q('PATCH', `/errors/${id}`, {n: Math.min(1e6, (+was.n || 1) + 1), last: t}); return true; }
+    const today = await q('GET', '/errors', undefined, {orderBy: '"$key"', startAt: `"${day}"`, endAt: `"${day}~"`, limitToFirst: ERRORS_PER_DAY});
+    if (Object.keys(today || {}).length >= ERRORS_PER_DAY) return false;           // a flood: enough for one day
+    await q('PUT', `/errors/${id}`, {t, last: t, n: 1, where: where === 'server' ? 'server' : 'app', what: msg, ...(pg ? {page: pg} : {})});
+    return true;
+  } catch (e) { return false; }
+}
+
 // ---------------------------------------------------------------- CFP bracket
 export const CFP_DEFAULTS = {on: true, scoring: 'A', remind: true, rounds: true};
 export const readCfpSettings = v => ({...CFP_DEFAULTS, ...(v && typeof v === 'object' ? v : {})});
@@ -555,7 +626,7 @@ const fullBracket = b => !!b && ORDER.every(k => (b.p || {})[k]);
 /** This season's playoff bracket from ESPN. */
 async function cfpBracket(t) {
   const season = cfpSeason(t);
-  const r = await fetch(`${CFB()}/scoreboard?dates=${season}&seasontype=3&limit=200&groups=80`);
+  const r = await fetchWithin(`${CFB()}/scoreboard?dates=${season}&seasontype=3&limit=200&groups=80`, {}, TIMEOUT.espn, 'ESPN');
   if (!r.ok) throw new Error('ESPN HTTP ' + r.status);
   return {season, br: bracketFrom((await r.json()).events)};
 }

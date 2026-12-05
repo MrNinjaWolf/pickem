@@ -7,6 +7,8 @@ import assert from 'node:assert/strict';
 import {initializeTestEnvironment, assertSucceeds, assertFails} from '@firebase/rules-unit-testing';
 import {dailyBackup, expired} from '../../netlify/functions/lib/backup.mjs';
 import {once} from '../../netlify/functions/lib/once.mjs';
+import {removeAll} from '../../netlify/functions/lib/batch.mjs';
+import {reportProblem} from '../../netlify/functions/lib/pickem.mjs';
 
 const [host, port] = (process.env.FIREBASE_DATABASE_EMULATOR_HOST || '127.0.0.1:9000').split(':');
 const past = Date.now() - 3600e3, future = Date.now() + 86400e3, W = '2026-2-12';
@@ -23,6 +25,7 @@ before(async () => {
           picks: {[W]: {Alex: {1: 'KC'}, Sam: {1: 'BUF', 2: 'DAL'}}}},
         other: {profiles: {Eve: true}}},
       kickoffs: {[W]: {1: past, 2: future}},
+      teams: {[W]: {2: {a: 'DAL', h: 'NYG'}}},
       emails: {alex: 'alex@example.com', sam: 'sam@example.com'},
       settings: {cfp: {on: true}},
       cfp: {2026: {lock: future, brackets: {family: {Sam: {p: {r1: '108'}, t: 1}}}}}});
@@ -53,6 +56,67 @@ test('a player picks for themselves until kickoff, and only with a game id and a
   await assertFails(write(as.alex, `leagues/family/picks/${W}/Alex/2`, 'TOOLONG'));
   await assertFails(write(as.alex, `leagues/family/picks/${W}/Alex/x9`, 'KC'));
   await assertFails(write(as.eve, `leagues/family/picks/${W}/Eve/2`, 'KC'));             // no access to this database
+});
+
+test('a pick must be one of the game\'s two teams, for a real week', async () => {
+  await assertFails(write(as.alex, `leagues/family/picks/${W}/Alex/2`, 'KC'));           // not playing in game 2
+  await assertFails(write(as.admin, `leagues/family/picks/${W}/Sam/2`, 'KC'));           // the administrator neither
+  await assertSucceeds(write(as.alex, `leagues/family/picks/${W}/Alex/2`, 'NYG'));
+  await assertFails(write(as.alex, `leagues/family/picks/${W}/Alex/4`, 'nyg'));          // teams are capitals
+  await assertFails(write(as.alex, `leagues/family/picks/${W}/Alex/4`, 'K'));
+  await assertFails(write(as.alex, `leagues/family/picks/${W}/Alex/4`, 12));
+  await assertFails(write(as.alex, `leagues/family/picks/hello/Alex/4`, 'KC'));          // not a week
+  await assertFails(write(as.alex, `leagues/family/picks/2026-4-1/Alex/4`, 'KC'));
+  await assertSucceeds(write(as.alex, `leagues/family/picks/2026-1-3/Alex/4`, 'KC'));     // preseason weeks are fine
+});
+
+test('the teams in each game: saved by the mailer only, in the right shape', async () => {
+  await assertSucceeds(write(as.mailer, `teams/${W}/3`, {a: 'MIA', h: 'NYJ'}));
+  await assertFails(write(as.mailer, `teams/${W}/3`, {a: 'MIA'}));
+  await assertFails(write(as.mailer, `teams/${W}/3`, {a: 'MIA', h: 'NYJ', x: 1}));
+  await assertFails(write(as.mailer, `teams/${W}/3`, {a: 'mia', h: 'NYJ'}));
+  await assertFails(write(as.mailer, `teams/nope/3`, {a: 'MIA', h: 'NYJ'}));
+  await assertFails(write(as.alex, `teams/${W}/3`, {a: 'MIA', h: 'KC'}));
+  await assertFails(write(as.admin, `teams/${W}/3`, {a: 'MIA', h: 'KC'}));
+  await assertFails(read(as.alex, 'teams'));
+  await assertSucceeds(write(as.alex, `leagues/family/picks/${W}/Alex/3`, 'MIA'));
+  await assertFails(write(as.alex, `leagues/family/picks/${W}/Alex/3`, 'BUF'));
+  await assertSucceeds(as.mailer.ref(`teams/${W}`).remove());                             // tidied up with old weeks
+  await assertFails(write(as.mailer, `kickoffs/nope/3`, future));
+  await assertFails(write(as.mailer, `kickoffs/${W}/x`, future));
+});
+
+test('phone notifications: only the real push services, in the shape the app saves', async () => {
+  const keys = {p256dh: 'B' + 'x'.repeat(86), auth: 'abcdefghijklmnopqrstuv'};
+  const sub = endpoint => ({endpoint, keys, at: 1});
+  for (const ok of ['https://fcm.googleapis.com/fcm/send/abc:def', 'https://jmt17.google.com/fcm/send/abc', 'https://updates.push.services.mozilla.com/wpush/v2/gAAA',
+    'https://wns2-par02p.notify.windows.com/w/?token=BQYAAA', 'https://web.push.apple.com/QGuQyavXut', 'https://api.push.apple.com/3/device/x'])
+    await assertSucceeds(write(as.alex, 'push/alex/0123456789abcdef0123', sub(ok)));
+  for (const bad of ['https://evil.example.com/fcm/send/x', 'http://fcm.googleapis.com/fcm/send/x', 'https://fcm.googleapis.com.evil.com/x',
+    'https://169.254.169.254/latest', 'https://localhost/x', 'https://push.apple.com.example.org/x', 'https://notify.windows.com.example.org/x',
+    'https://fcm.googleapis.com/' + 'x'.repeat(1100)])
+    await assertFails(write(as.alex, 'push/alex/0123456789abcdef0123', sub(bad)));
+  const good = sub('https://fcm.googleapis.com/fcm/send/abc');
+  await assertFails(write(as.alex, 'push/alex/0123456789abcdef0123', {...good, extra: 1}));
+  await assertFails(write(as.alex, 'push/alex/0123456789abcdef0123', {...good, keys: {...keys, auth: '<script>'}}));
+  await assertFails(write(as.alex, 'push/alex/not-a-hash', good));
+  await assertFails(write(as.sam, 'push/alex/0123456789abcdef0123', good));                 // someone else's
+  await assertSucceeds(as.mailer.ref('push/alex/0123456789abcdef0123').remove());           // the mailer forgets expired ones
+});
+
+test('the administrator\'s settings keep their types', async () => {
+  const ns = {paused: false, resultsEmail: true, resultsPush: true, resultsDelayMin: 60, remindEmail: true, remindPush: true, leads: '24,2', everyGameDay: false, gamePush: true, note: 'Hi', fromName: "NFL Pick'Em"};
+  await assertSucceeds(write(as.admin, 'settings/notify', ns));
+  await assertFails(write(as.admin, 'settings/notify', {...ns, paused: 'no'}));
+  await assertFails(write(as.admin, 'settings/notify', {...ns, resultsDelayMin: 99999}));
+  await assertFails(write(as.admin, 'settings/notify', {...ns, leads: '2;drop'}));
+  await assertFails(write(as.admin, 'settings/notify', {...ns, fromName: 'x'.repeat(41)}));
+  await assertFails(write(as.admin, 'settings/notify', {...ns, note: 'x'.repeat(401)}));
+  await assertSucceeds(write(as.admin, 'settings/cfp', {on: true, scoring: 'B', remind: true, rounds: false}));
+  await assertFails(write(as.admin, 'settings/cfp', {on: 'yes', scoring: 'B'}));
+  await assertFails(write(as.admin, 'settings/cfp', {on: true, scoring: 'Z'}));
+  await assertFails(as.admin.ref('log').push({t: 1, who: 'x'.repeat(41), what: 'test'}));
+  await assertSucceeds(write(as.admin, 'settings/cfp', {on: true}));
 });
 
 test('the administrator is the login with the mark, not a username', async () => {
@@ -258,4 +322,53 @@ test('once() through the real rules: the same key twice does the work once', asy
   assert.deepEqual(await once(q, 'k-real-rules-000001', send), {emails: 4, phones: 1});
   assert.deepEqual(await once(q, 'k-real-rules-000001', send), {emails: 4, phones: 1, repeat: true});
   assert.equal(runs, 1);
+});
+
+/** lib/pickem.mjs database() for a test login, through the SDK (a refusal reads like the REST API's HTTP 401). */
+const sdkQ = db => async (method, path, body) => {
+  const at = path.replace(/^\/+/, ''), ref = at ? db.ref(at) : db.ref();
+  try {
+    if (method === 'GET') return (await ref.get()).val();
+    if (method === 'PATCH') return await ref.update(body);
+    return await (method === 'DELETE' ? ref.remove() : ref.set(body));
+  } catch (e) { throw /PERMISSION_DENIED/i.test(e.message) ? new Error(`database ${method} ${path}: HTTP 401`) : e; }
+};
+
+const there = async p => { let v; await env.withSecurityRulesDisabled(async ctx => { v = (await ctx.database().ref(p).get()).exists(); }); return v; };
+
+test('deleting many records in one request: each path is still checked on its own', async () => {
+  const old = Date.now() - 40 * 86400e3;
+  await env.withSecurityRulesDisabled(ctx => ctx.database().ref().update({
+    'backups/2026-09-01T09:00:00Z': {t: old, data: {}}, 'backupIndex/2026-09-01T09:00:00Z': {t: old, by: 'auto', size: 1},
+    'resetlog/zed': 1, 'once/k-5555555555555555': {t: old, state: 'done'}, 'teams/2025-2-1': {1: {a: 'KC', h: 'BUF'}}}));
+  const q = sdkQ(as.mailer);
+  assert.equal(await removeAll(q, ['backups/2026-09-01T09:00:00Z', '/backupIndex/2026-09-01T09:00:00Z', 'resetlog/zed', 'once/k-5555555555555555', 'teams/2025-2-1']), 5);
+  for (const p of ['backups/2026-09-01T09:00:00Z', 'resetlog/zed', 'once/k-5555555555555555', 'teams/2025-2-1']) assert.equal(await there(p), false, p);
+  // one path the rules refuse (a new copy): the rest of its group still goes, one at a time
+  await env.withSecurityRulesDisabled(ctx => ctx.database().ref().update({'resetlog/yan': 1, 'backups/2026-12-05T10:00:00Z': {t: Date.now(), data: {}}}));
+  assert.equal(await removeAll(q, ['resetlog/yan', 'backups/2026-12-05T10:00:00Z']), 1);
+  assert.equal(await there('backups/2026-12-05T10:00:00Z'), true);
+  assert.equal(await removeAll(sdkQ(as.alex), ['resetlog/yan']), 0);                      // a player can't
+});
+
+test('problems (Settings > Activity): saved by the server only, read by the administrator, nothing extra', async () => {
+  const id = '20261205-0123456789ab', p = {t: 1, last: 1, n: 1, where: 'app', what: 'TypeError: x is undefined', page: 'picks'};
+  await assertSucceeds(write(as.mailer, 'errors/' + id, p));
+  await assertSucceeds(as.mailer.ref('errors/' + id).update({n: 2, last: 2}));
+  await assertFails(write(as.mailer, 'errors/' + id, {...p, user: 'alex'}));
+  await assertFails(write(as.mailer, 'errors/' + id, {...p, what: 'x'.repeat(301)}));
+  await assertFails(write(as.mailer, 'errors/' + id, {...p, where: 'elsewhere'}));
+  await assertFails(write(as.mailer, 'errors/not-an-id', p));
+  await assertFails(write(as.alex, 'errors/20261205-aaaaaaaaaaaa', p));
+  await assertFails(write(as.admin, 'errors/20261205-aaaaaaaaaaaa', p));
+  await assertSucceeds(read(as.admin, 'errors'));
+  await assertFails(read(as.alex, 'errors'));
+  const t = Date.parse('2026-12-07T12:00:00Z');
+  assert.equal(await reportProblem(sdkQ(as.mailer), 'app', 'ReferenceError: y at https://x.app/app.js?v=2:9:1 for bob@example.com', 'picks', t), true);
+  assert.equal(await reportProblem(sdkQ(as.mailer), 'app', 'ReferenceError: y at https://x.app/app.js?v=2:9:1 for bob@example.com', 'picks', t + 1), true);
+  const saved = Object.values((await read(as.admin, 'errors')).val()).filter(e => e.t === t);
+  assert.equal(saved.length, 1);
+  assert.deepEqual({n: saved[0].n, what: saved[0].what}, {n: 2, what: 'ReferenceError: y at https://x.app/app.js:9:1 for [email]'});
+  assert.equal(await reportProblem(sdkQ(as.alex), 'app', 'not allowed', '', t), false);     // never throws
+  await assertSucceeds(as.mailer.ref('errors/' + id).remove());
 });
