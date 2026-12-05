@@ -4,14 +4,21 @@
 // of every league (lib/backup.mjs).
 import {runOnce, keepLocks, missingSettings, missingDbSettings, signInMailer, database} from './lib/pickem.mjs';
 import {dailyBackup} from './lib/backup.mjs';
+import {oldKeys} from './lib/once.mjs';
 import {cfpSeason} from '../../phone-app/cfp-core.js';
 
-/** The daily backup. Never stops the rest of the job. */
+/** The daily backup, and clearing out day-old idempotency keys (lib/once.mjs). Never stops the rest of the job. */
 async function backup() {
+  let q;
   try {
-    const made = await dailyBackup(database(await signInMailer()), {seasons: [cfpSeason() - 1, cfpSeason()]});
+    q = database(await signInMailer());
+    const made = await dailyBackup(q, {seasons: [cfpSeason() - 1, cfpSeason()]});
     if (made) console.log(`backup saved: ${made.id} (${Math.round(made.size / 1024)} KB)`);
   } catch (e) { console.log('backup failed (install the latest database rules if this keeps happening): ' + e.message); }
+  if (q && new Date().getUTCMinutes() < 15) {
+    try { for (const k of oldKeys(await q('GET', '/once'))) await q('DELETE', `/once/${k}`); }
+    catch (e) { /* older rules: nothing to clear */ }
+  }
 }
 
 export default async () => {

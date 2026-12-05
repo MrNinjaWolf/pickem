@@ -80,6 +80,7 @@ let hidden = {};                          // "profile|weekKey|gameId" -> true: a
 let lgSettings = {};                      // this database's settings (/leagues/<db>/settings), e.g. {hidePicks: true}
 let screen = 'login', loadedOnce = false;
 let mode = 'nfl';
+const back = {guard: false, skip: 0};             // Back closes what's on top (syncBack, further down)
 // ---- iPhone Duo (unfolded): its own layout. Safari doesn't say which iPhone it is, so it's recognised by
 // the inner screen: an iPhone touch screen about 626 x 890 points (no other iPhone is wider than ~440).
 // Folded (the 5.4" cover screen) it's phone-sized and uses the standard layout, like every other device.
@@ -148,7 +149,7 @@ const myProfile = () => profiles.find(mine) || null;
 function toast(msg, team, action) {
   const t = $('#toast');
   t.replaceChildren();
-  if (team && team.logo) { const i = document.createElement('img'); i.src = team.logo; i.alt = ''; t.append(i); }
+  if (team && team.logo) { const i = document.createElement('img'); i.src = L(team.logo); i.alt = ''; t.append(i); }
   const span = document.createElement('span'); span.textContent = msg; t.append(span);
   if (action) {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = action.label;
@@ -160,6 +161,60 @@ function toast(msg, team, action) {
   t.classList.remove('show'); void t.offsetWidth; t.classList.add('show');
   clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show', 'act'), action ? 5000 : 2600);
 }
+/** Asks before doing something that can't easily be taken back, in the app's own dialog (the browser's shows the
+ *  website's address as its title, and can't say which button is the dangerous one). ok: the action's button
+ *  ("Remove", say); danger: it deletes something. Cancel has the focus, so Enter or a stray tap doesn't do it.
+ *  Resolves true for the action and false for Cancel, Escape, Back or a tap outside.
+ *  With check (a line of text): a checkbox under the question (ticked when checked is true).
+ *  With field ({label, value, check}): a text box (it has the focus instead); check(value) returns what's wrong with
+ *  it, shown under the box, or '' when it's fine. Either way it resolves {value, checked} for the action. */
+function ask(title, text, {ok = 'OK', danger = false, check = '', checked = false, field = null} = {}) {
+  const d = $('#ask'), inp = $('#askin');
+  if (d.open) ask.done(false);                         // only one question at a time: a new one cancels the last
+  $('#asktitle').textContent = title; $('#asktext').textContent = text; $('#asktext').classList.toggle('hide', !text);
+  $('#askyes').textContent = ok; $('#askyes').className = 'btn' + (danger ? ' danger' : '');
+  $('#askcheck').classList.toggle('hide', !check); $('#askchecktxt').textContent = check; $('#askbox').checked = !!checked;
+  $('#askfield').classList.toggle('hide', !field); $('#askerr').textContent = '';
+  if (field) { $('#askinlbl').textContent = field.label || ''; inp.value = field.value || ''; }
+  return new Promise(res => {
+    ask.done = yes => {
+      const value = inp.value.trim();
+      if (yes && field && field.check) { const bad = field.check(value); if (bad) { $('#askerr').textContent = bad; inp.focus(); return; } }
+      ask.done = () => {};
+      if (d.open) d.close();
+      syncBack();
+      res(yes ? (check || field ? {checked: $('#askbox').checked, value} : true) : false);
+    };
+    if (d.showModal) d.showModal(); else d.setAttribute('open', '');
+    if (field) { inp.focus(); inp.select(); } else $('#askno').focus();
+    haptic(); syncBack();
+  });
+}
+ask.done = () => {};
+// An error in the app's own code (not a dropped connection, which has its own banner): say so, with a way out, rather
+// than leave a screen that has stopped responding. Once per visit; the details go to the console.
+function appBroke(err) {
+  if (!$('#errbar').classList.contains('hide')) return;
+  console.error('Pick\'Em:', err);
+  $('#errbar').classList.remove('hide');
+}
+addEventListener('error', e => { if (e.filename && e.filename.startsWith(location.origin) && e.error) appBroke(e.error); });
+addEventListener('unhandledrejection', e => {
+  const r = e.reason;
+  if (r instanceof Error && !(r instanceof TypeError && /fetch|load failed|network/i.test(r.message)) && r.name !== 'AbortError' &&
+    /^(TypeError|ReferenceError|RangeError|SyntaxError)$/.test(r.name)) appBroke(r);
+});
+$('#errreload').onclick = () => location.reload();
+// The top bar gets its line (and goes frosted) once the page scrolls under it
+addEventListener('scroll', () => { const on = scrollY > 2; if (on !== document.documentElement.classList.contains('scrolled')) document.documentElement.classList.toggle('scrolled', on); }, {passive: true});
+// A logo that has loaded loses its placeholder (app.css, img[src*="espncdn.com"]:not(.ld))
+document.addEventListener('load', e => { if (e.target.tagName === 'IMG') e.target.classList.add('ld'); }, true);
+$('#askyes').onclick = () => ask.done(true);
+$('#askno').onclick = () => ask.done(false);
+$('#askin').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); ask.done(true); } });
+$('#askin').addEventListener('input', () => { $('#askerr').textContent = ''; });
+$('#ask').addEventListener('cancel', e => { e.preventDefault(); ask.done(false); });              // Escape
+$('#ask').addEventListener('click', e => { if (e.target === $('#ask')) ask.done(false); });        // the dimmed page around it
 /** A game's team by abbreviation, for toasts and celebrations. */
 const teamIn = (gid, abbr) => { const g = games.find(x => x.id === gid); return g ? (g.away.abbr === abbr ? g.away : g.home.abbr === abbr ? g.home : null) : null; };
 // Connection problems show as a banner (everything else updates by itself, so there's no status line).
@@ -446,6 +501,21 @@ document.addEventListener('error', e => {
   const i = e.target;
   if (i && i.tagName === 'IMG' && i.src.includes('500-dark') && !i.dataset.fb) { i.dataset.fb = '1'; i.src = i.src.replace('500-dark', '500'); }
 }, true);
+// ---- Appearance (Settings > Appearance; theme.js applies it before the page draws). On the light page, team logos are
+// ESPN's regular versions (the dark-background ones have white outlines that vanish on white).
+const THEMES = {dark: 'Dark', light: 'Light', auto: 'Match phone'};
+const themeChoice = () => THEMES[LS('theme')] ? LS('theme') : 'dark';
+function lightPage() { return document.documentElement.dataset.theme === 'light'; }
+/** A team logo for this page's colors: L(url) wherever a logo goes on the page's own background. */
+function L(url) { return lightPage() ? lightLogo(url) : url; }
+addEventListener('themechange', () => {
+  const light = lightPage();
+  document.querySelectorAll('img[src*="/teamlogos/"]').forEach(i => {
+    if (i.closest('td.pk')) return;                    // the Scorecard's logos sit on white circles either way
+    const to = light ? i.src.replace('/500-dark/', '/500/') : i.dataset.fb ? i.src : i.src.replace(/\/500\//, '/500-dark/');
+    if (to !== i.src) i.src = to;
+  });
+});
 function showScreen(s) {
   screen = s;
   const sp = $('#splash');                             // the opening screen fades away once there's something to show
@@ -495,7 +565,8 @@ function clearLocalData() {
   leagues = []; league = ''; setLS('leagues', null); setLS('league', null);
 }
 async function manualLogout() {
-  if (((league && outbox(league).length) || LS(cfpPendingKey())) && !confirm("Some of your picks haven't been saved yet (you're offline). Log out anyway and lose them?")) return;
+  if (((league && outbox(league).length) || LS(cfpPendingKey())) && !await ask('Log out and lose unsaved picks?',
+    "Some of your picks haven't been saved yet because you're offline. If you log out now, they're lost.", {ok: 'Log out', danger: true})) return;
   setLS(cfpPendingKey(), null);
   try {                                              // so the next person on this phone doesn't get your notifications
     const sub = await currentSub();
@@ -666,6 +737,7 @@ async function loadGames(initial) {
     net.games = false; showNet();
     const same = wk() === lastKey, before = wasComplete;
     render();
+    prefetchSoon();
     const done = isComplete();
     if (done) autoArchive();                    // the Super Bowl just finished: the season saves itself
     // The week just finished while you were watching the Picks tab: show the results. Never from another tab or
@@ -679,6 +751,36 @@ async function loadGames(initial) {
     if (saved && (saved.length || !games.length)) { games = saved; render(); }
   } finally { if (gamesBusy && asked === period) { gamesBusy = false; if (!games.length) render(); } }
 }
+
+/** Weeks next to the one on screen, fetched ahead while nothing else is happening (and as a finger or the mouse heads
+ *  for an arrow), so the arrows open them with their games already there instead of placeholders. A finished week
+ *  that's already on this phone isn't fetched again. */
+const ahead = new Map();                              // week -> when it was last fetched ahead
+async function prefetchWeek(i) {
+  const p = PERIODS[i];
+  if (!p || document.hidden || navigator.onLine === false) return;
+  const key = `${season}-${p.type}-${p.week}`, saved = LS('games.' + key);
+  if (key === wk() || Date.now() - (ahead.get(key) || 0) < 10 * 60e3) return;
+  if (saved && saved.length && saved.every(g => g.state === 'post')) return;
+  ahead.set(key, Date.now());
+  try {
+    const r = await fetch(`${ESPN}?limit=100&dates=${season}&seasontype=${p.type}&week=${p.week}`);
+    if (!r.ok) return;
+    const list = ((await r.json()).events || []).map(parseGame).sort(byDate);
+    if (key !== wk()) setLS('games.' + key, list);   // the week on screen is loadGames' to keep
+  } catch (e) { ahead.delete(key); }
+}
+function prefetchSoon() {
+  clearTimeout(prefetchSoon.h);
+  prefetchSoon.h = setTimeout(() => {
+    const i = PERIODS.indexOf(period), go = () => { prefetchWeek(i + 1); prefetchWeek(i - 1); };
+    if (window.requestIdleCallback) requestIdleCallback(go, {timeout: 4000}); else go();
+  }, 1500);
+}
+['pointerenter', 'touchstart', 'focus'].forEach(t => {
+  $('#wkprev').addEventListener(t, () => prefetchWeek(PERIODS.indexOf(period) - 1), {passive: true});
+  $('#wknext').addEventListener(t, () => prefetchWeek(PERIODS.indexOf(period) + 1), {passive: true});
+});
 
 // ---------------------------------------------------------------- matchup stats (ESPN game summary)
 // Before kickoff ESPN's summary has each team's season averages, season leaders, its win prediction and
@@ -726,7 +828,7 @@ async function loadSummary(g) {
     if (!r.ok) throw new Error('HTTP ' + r.status);
     setLS('sum.' + g.id, {t: Date.now(), d: readSummary(await r.json())}); sumFail.delete(g.id);
     if (games.some(x => x.id === g.id)) renderPicks();
-    if (sheetGame === g.id && !$('#sheet').classList.contains('hide')) $('#sheetbody').innerHTML = matchupHtml(g);
+    if (sheetGame === g.id && sheetOpen()) $('#sheetbody').innerHTML = matchupHtml(g);
   } catch (e) { sumFail.set(g.id, Date.now()); }               // offline: show what is saved
   sumBusy.delete(g.id);
   if (sumFail.has(g.id) && games.some(x => x.id === g.id)) renderPicks();
@@ -765,11 +867,12 @@ function pick(gid, abbr) {
   render();
   if (lastOne) { allSetFx(); if (fromWizard) showPicksTop(); }
 }
-function deleteProfile(name) {
+async function deleteProfile(name) {
   if (!isAdmin() || !name || !profiles.includes(name)) return;
-  if (!confirm(`Remove "${name}" from the list and delete all of their picks?`)) return;
-  const u = name.toLowerCase(), lg = league;
-  if (/^[a-z0-9_-]+$/.test(u) && u !== auth.user && confirm(`Also stop the login "${u}" from seeing "${lg}"?`))
+  const u = name.toLowerCase(), lg = league, login = /^[a-z0-9_-]+$/.test(u) && u !== auth.user;
+  const yes = await ask(`Remove ${name}?`, `${name} comes off the list and all of their picks are deleted.`, {ok: 'Remove', danger: true, ...(login ? {check: `Also stop the login "${u}" from seeing "${lg}"`, checked: true} : {})});
+  if (!yes || lg !== league || !profiles.includes(name)) return;
+  if (login && yes.checked)
     enqueue(() => dbCall('DELETE', cfg.url + '/access/' + encodeURIComponent(u) + '/leagues/' + encodeURIComponent(lg)))
       .then(() => { toast(`"${u}" can no longer see "${lg}"`); adminLog(`Removed "${u}"'s access to ${lg}`); }, e => toast(friendly(e)));
   adminLog(`Removed "${name}" from ${lg} (their picks were deleted)`);
@@ -806,7 +909,7 @@ async function createLogin() {
       }
     } catch (e) {
       if (!/EMAIL_EXISTS/.test(e.message)) throw e;
-      if (!confirm(`The username "${u}" already exists, and its password was not changed. Give that account access to "${lg}" anyway?`)) { msg(''); return; }
+      if (!await ask(`"${u}" already has a login`, `Its password was not changed. Give that login access to "${lg}" anyway?`, {ok: 'Give access'})) { msg(''); return; }
       existed = true;
     }
     await dbCall('PUT', cfg.url + '/access/' + encodeURIComponent(u) + '/leagues/' + encodeURIComponent(lg), true);
@@ -1017,8 +1120,8 @@ async function backupNow() {
   const b = $('#bknow'), m = $('#bkmsg');
   b.disabled = true; m.classList.remove('ok'); m.textContent = 'Saving a copy…';
   try {
-    await api('/api/admin-backup', {idToken: await idToken(), action: 'now'});
-    m.classList.add('ok'); m.textContent = 'Saved. Every league is in it.';
+    const j = await apiOnce('backup', '/api/admin-backup', {idToken: await idToken(), action: 'now'});
+    m.classList.add('ok'); m.textContent = j.repeat ? 'Saved already, from your last tap. Every league is in it.' : 'Saved. Every league is in it.';
     await loadBackups();
   } catch (e) { m.textContent = e.message; }
   b.disabled = false;
@@ -1038,7 +1141,7 @@ async function restoreBackup(id, btn) {
   const m = $('#bkgomsg');
   btn.disabled = true; m.classList.remove('ok'); m.textContent = 'Restoring…';
   try {
-    await api('/api/admin-backup', {idToken: await idToken(), action: 'restore', id, league});
+    await apiOnce('restore.' + id + '.' + league, '/api/admin-backup', {idToken: await idToken(), action: 'restore', id, league});
     closeSheet();
     toast(`Restored ${league} to ${bkWhen(backups[id].t).replace(/^(Today|Yesterday)/, s => s.toLowerCase())}`);
     adminRefreshAfterRestore();
@@ -1179,7 +1282,7 @@ async function saveCx(box) {
 /** Sets a player aside (inactive) or brings them back. Their picks are kept either way. */
 async function toggleInactive(name, undo = false) {
   const out = isOut(name), lg = league;
-  if (!out && !undo && !confirm(`Set ${name} aside? They'll be left off the Scorecard and Standings, won't get reminders or results, and can't pick until you bring them back. Their picks are kept.`)) return;
+  if (!out && !undo && !await ask(`Set ${name} aside?`, "They'll be left off the Scorecard and Standings, won't get reminders or results, and can't pick until you bring them back. Their picks are kept.", {ok: 'Set aside'})) return;
   try {
     await dbCall(out ? 'DELETE' : 'PUT', dbBase() + '/settings/inactive/' + encodeURIComponent(name), out ? undefined : true);
     if (lg !== league) return;
@@ -1203,13 +1306,13 @@ async function openAdminPicks(name) {
   renderAdminPicks();
 }
 function renderAdminPicks() {
-  if (!apFor || $('#sheet').classList.contains('hide')) return;
+  if (!apFor || !sheetOpen()) return;
   const {name, key, label, theirs} = apFor;
   if (key !== wk()) { $('#sheetbody').innerHTML = `<p class="muted">Go back to ${esc(label)} on Picks to change these picks.</p>`; return; }
   const btn = (g, side) => {
     const t = g[side], on = theirs[g.id] === t.abbr;
     return `<button type="button" class="apt${on ? ' on' : ''}" data-apg="${esc(g.id)}" data-apt="${esc(t.abbr)}" aria-pressed="${on}" style="--c:${esc(t.color)}">` +
-      (t.logo ? `<img src="${esc(t.logo)}" alt="">` : '') + `<b>${esc(t.abbr)}</b></button>`;
+      (t.logo ? `<img src="${esc(L(t.logo))}" alt="">` : '') + `<b>${esc(t.abbr)}</b></button>`;
   };
   const rows = games.map(g => pickable(g)
     ? `<div class="aprow"><span class="apk">${esc(shortKick(g))}</span>${btn(g, 'away')}<span class="at">@</span>${btn(g, 'home')}` +
@@ -1268,7 +1371,9 @@ async function saveRanking() {
   b.disabled = false;
 }
 async function renamePlayer(from) {
-  const to = clean(prompt(`New name for "${from}" (use their username so they can pick for it):`, from) || '');
+  const r = await ask(`Rename ${from}`, 'Use their username, so the name is theirs to pick for. Their picks move to the new name.',
+    {ok: 'Rename', field: {label: 'New name', value: from, check: v => !clean(v) ? 'Enter a name.' : profiles.some(n => n !== from && n.toLowerCase() === clean(v).toLowerCase()) ? `${clean(v)} is already on the list.` : ''}});
+  const to = r ? clean(r.value) : '';
   if (!to || to === from) return;
   try {
     const j = await api('/api/admin-rename', {idToken: await idToken(), league, from, to});
@@ -1330,12 +1435,12 @@ async function saveNotify() {
 }
 async function sendReminderNow() {
   const m = $('#ns-nowmsg'); m.classList.remove('ok');
-  if (!confirm('Send a reminder now to everyone who still has picks to make?')) return;
+  if (!await ask('Send a reminder now?', 'Everyone who still has picks to make gets an email or a notification, the way they chose in Settings.', {ok: 'Send'})) return;
   $('#ns-now').disabled = true; m.textContent = 'Sending…';
   try {
-    const j = await api('/api/admin-send', {idToken: await idToken()});
+    const j = await apiOnce('send', '/api/admin-send', {idToken: await idToken()});
     m.classList.add('ok');
-    m.textContent = j.week ? `Sent ${j.emails} email${j.emails === 1 ? '' : 's'} and ${j.phones} notification${j.phones === 1 ? '' : 's'} for ${j.week}.` : 'There are no upcoming games to remind anyone about.';
+    m.textContent = (j.repeat ? 'Already done from your last tap: ' : '') + (j.week ? `Sent ${j.emails} email${j.emails === 1 ? '' : 's'} and ${j.phones} notification${j.phones === 1 ? '' : 's'} for ${j.week}.` : 'There are no upcoming games to remind anyone about.');
   } catch (e) { m.textContent = e.message; }
   $('#ns-now').disabled = false;
 }
@@ -1390,7 +1495,7 @@ function teamBtn(g, side) {
     if (g.state === 'post' && w !== 'TIE') { const ok = t.abbr === w; cls += (ok ? ' ok' : ' bad') + (landing.has(g.id) ? ' land' : ''); tag = ok ? '\u2713' : '\u2717'; }
   }
   return `<button type="button" class="${cls}" data-g="${esc(g.id)}" data-t="${esc(t.abbr)}" aria-pressed="${sel}" aria-label="${esc(nameOf(t).name + (t.rec ? ', ' + t.rec : '') + (sel ? ', your pick' : ''))}" style="--c:${esc(t.color)};--fg:${contrast(t.color)}">` +
-    (t.logo ? `<img src="${esc(t.logo)}" alt="" loading="lazy">` : '') +
+    (t.logo ? `<img src="${esc(L(t.logo))}" alt="" loading="lazy">` : '') +
     `<span class="ab">${esc(t.abbr)}</span>${nameHtml(t)}` +
     (t.rec ? `<span class="rec">${esc(t.rec)}</span>` : '') + miniStats(g, t) +
     `<span class="tag">${tag}</span></button>`;
@@ -1433,14 +1538,23 @@ function clearAll() {
   const list = clearable();
   if (!list.length) return;
   const locked = games.filter(g => !pickable(g) && picks[pk(profile, g.id)]).length;
-  if (!confirm(`Clear your ${list.length} pick${list.length === 1 ? '' : 's'} for ${period.label}?` +
-    (locked ? ` ${locked} game${locked === 1 ? ' has' : 's have'} already started and will keep ${locked === 1 ? 'its pick' : 'their picks'}.` : ''))) return;
+  const who = profile, lg = league, key = wk(), was = list.map(g => ({g, k: pk(who, g.id), t: picks[pk(who, g.id)]}));
   for (const g of list) {
     delete picks[pk(profile, g.id)];
     syncSend('DELETE', `/picks/${wk()}/${encodeURIComponent(profile)}/${g.id}`);
   }
   save(); resetWizard(); autoView(); render(); showPicksTop();
-  toast('Picks cleared');
+  // Done straight away, with a way back (rather than asking first): Undo puts back every pick whose game hasn't started
+  toast(`Cleared ${plural(list.length, 'pick')}` + (locked ? `. ${plural(locked, 'game')} already started and kept ${locked === 1 ? 'its pick' : 'theirs'}` : ''), null, {label: 'Undo', fn: () => {
+    if (league !== lg || profile !== who) return;
+    const back = was.filter(x => x.g.state === 'pre' && Date.parse(x.g.date) > Date.now() && !picks[x.k]);
+    for (const x of back) {
+      picks[x.k] = x.t;
+      syncSend('PUT', `/picks/${key}/${encodeURIComponent(who)}/${x.g.id}`, x.t);
+    }
+    save(); autoView(); render();
+    toast(back.length === was.length ? 'Picks are back' : `${plural(back.length, 'pick')} back. The rest have kicked off.`);
+  }});
 }
 function kickoff(g) {
   const d = new Date(g.date);
@@ -1450,7 +1564,7 @@ function kickoff(g) {
 function wzTeam(g, side) {
   const t = g[side], sub = [side === 'home' ? 'Home' : 'Away', side === 'home' ? t.home : t.road].filter(Boolean).join(' ');
   return `<button type="button" class="wzteam" data-g="${esc(g.id)}" data-t="${esc(t.abbr)}" aria-label="Pick ${esc(nameOf(t).name)}${t.rec ? ' (' + esc(t.rec) + ')' : ''}" style="--c:${esc(t.color)};--fg:${contrast(t.color)}">` +
-    (t.logo ? `<img src="${esc(t.logo)}" alt="">` : '') +
+    (t.logo ? `<img src="${esc(L(t.logo))}" alt="">` : '') +
     `<span class="ab">${esc(t.abbr)}</span>${nameHtml(t)}` +
     `<span class="rec">${esc(t.rec || '–')}</span><span class="sub">${esc(sub)}</span><span class="go">PICK</span></button>`;
 }
@@ -1566,7 +1680,7 @@ function rvTeam(g, side, ab) {
   const tagName = can ? 'button' : 'div';
   return `<${tagName}${can ? ' type="button"' : ''} class="${cls}" data-g="${esc(g.id)}" data-t="${esc(t.abbr)}"` +
     (can ? ` aria-label="${sel ? esc(nameOf(t).name) + ', your pick' : 'Switch your pick to ' + esc(nameOf(t).name)}"` : '') + ` style="--c:${esc(t.color)};--fg:${contrast(t.color)}">` +
-    (t.logo ? `<img src="${esc(t.logo)}" alt="">` : '') + `<span class="ab">${esc(t.abbr)}</span>${nameHtml(t)}` +
+    (t.logo ? `<img src="${esc(L(t.logo))}" alt="">` : '') + `<span class="ab">${esc(t.abbr)}</span>${nameHtml(t)}` +
     (g.state === 'pre' ? `<span class="rec">${esc(t.rec || '\u2013')}</span>` : `<span class="rvsc">${t.score}</span>`) +
     (tag ? `<span class="go">${tag}</span>` : '') + `</${tagName}>`;
 }
@@ -1678,7 +1792,7 @@ function renderPicksDuo(hint) {
     const t = pick && (x.away.abbr === pick ? x.away : x.home);
     const right = x.state === 'pre' ? (open ? '<span class="dgo">PICK</span>' : '') : `<span class="dsc">${x.away.score}\u2013${x.home.score}</span>`;
     const chip = t ? `<span class="dpk ${o === 'W' ? 'ok' : o === 'L' ? 'bad' : ''}" style="--c:${esc(t.color)}">${esc(pick)}${o === 'W' ? ' \u2713' : o === 'L' ? ' \u2717' : ''}</span>` : '';
-    const lg = tm => tm.logo ? `<img src="${esc(tm.logo)}" alt="" loading="lazy">` : '';
+    const lg = tm => tm.logo ? `<img src="${esc(L(tm.logo))}" alt="" loading="lazy">` : '';
     return `<button type="button" class="drow${x.id === duoSel ? ' on' : ''}${open ? ' open' : ''}" data-dg="${esc(x.id)}">` +
       `<span class="dm">${lg(x.away)}<b>${esc(x.away.abbr)}</b><i>@</i>${lg(x.home)}<b>${esc(x.home.abbr)}</b></span>` +
       `<span class="dt">${x.state === 'in' ? '<span class="dlive">LIVE</span>' : x.state === 'pre' ? esc(new Date(x.date).toLocaleDateString([], {weekday: 'short'})) : ''}</span>${chip}${right}</button>`;
@@ -1848,7 +1962,7 @@ function renderScore() {
 }
 /** The Scorecard's game column: both teams with their scores (the winner bright), then the time or the status. */
 function gameCell(g) {
-  const w = winner(g), line = t => `<div class="gl${w && w !== 'TIE' && w !== t.abbr ? ' lost' : ''}">${t.logo ? `<img src="${esc(t.logo)}" alt="" loading="lazy">` : '<i></i>'}` +
+  const w = winner(g), line = t => `<div class="gl${w && w !== 'TIE' && w !== t.abbr ? ' lost' : ''}">${t.logo ? `<img src="${esc(L(t.logo))}" alt="" loading="lazy">` : '<i></i>'}` +
     `<span>${esc(t.abbr)}</span>${g.state === 'pre' ? '' : `<b data-roll="c${esc(g.id)}${esc(t.abbr)}">${t.score}</b>`}</div>`;
   const when = g.state === 'in' ? `<small class="lv"><span class="sclive"></span>${esc(g.detail)}</small>`
     : g.state === 'post' ? `<small>${esc(g.detail || 'Final')}</small>` : `<small>${esc(shortKick(g))}</small>`;
@@ -2279,7 +2393,7 @@ async function archiveSeason(yr) {
 }
 async function saveArchive() {
   const m = $('#armsg'), yr = +$('#arseason').value; m.classList.remove('ok');
-  if (archives[yr] && !confirm(`Replace the saved ${yr} standings?`)) return;
+  if (archives[yr] && !await ask(`Replace the saved ${yr} standings?`, `The ${yr} standings saved before are replaced by the standings as they are now.`, {ok: 'Replace'})) return;
   $('#arsave').disabled = true; m.textContent = 'Working\u2026';
   try {
     const {weeks} = await archiveSeason(yr);
@@ -2376,7 +2490,7 @@ function renderMyStats(weeks, row, rk) {
   const pct = t => t.c / (t.c + t.l);
   const bestT = [...ranked].sort((a, b) => pct(b) - pct(a) || b.c - a.c).slice(0, 3);
   const worstT = [...ranked].sort((a, b) => pct(a) - pct(b) || b.l - a.l).filter(t => !bestT.includes(t)).slice(0, 3);
-  const trow = t => `<div class="t">${t.logo ? `<img src="${esc(t.logo)}" alt="">` : ''}<b>${esc(t.abbr)}</b><span class="rec">${t.c}-${t.l}</span></div>`;
+  const trow = t => `<div class="t">${t.logo ? `<img src="${esc(L(t.logo))}" alt="">` : ''}<b>${esc(t.abbr)}</b><span class="rec">${t.c}-${t.l}</span></div>`;
   const best1 = perWeek.find(w => w === top && w.c);
   box.innerHTML = `<div class="wzbox"><h4>Your season</h4><div class="mysum">` +
     `<div><b>${c}-${l}</b><span>Record</span></div>` + (rk.mode === 'pct' && row && row.of   // the Pct the standings rank by
@@ -2461,6 +2575,7 @@ function showTab(t) {
   if (t === 'stand') { loadSeason(false); loadArchives(); }
   if (t === 'admin') { if (!$('#nupass').value) $('#nupass').value = newPassword(); renderAdmin(); loadCfpAdmin(); loadArchives(); checkRules(false); loadEmails(); loadMailLog(); loadNotifySettings(); loadActivity(); loadBackups(); if (Date.now() - live.at > 60000) loadLive(); }
   if (t === 'live') { renderLive(); if (Date.now() - live.at > 15000) loadLive(); if (liveGame) loadGameSummary(liveGame); }
+  syncBack();
 }
 /** Scrolls up to the top of the page's content. */
 function scrollToContent() {
@@ -2682,7 +2797,7 @@ function cfpTopHtml() {
     const prev = r.previous || 0, mv = prev ? prev - r.current : null;
     const school = t.location || t.nickname || t.name || '', mascot = t.name && t.name !== school ? t.name : '';   // ESPN: location "Georgia", name "Bulldogs"
     const tr = mv === null ? '<span class="mv nw">NEW</span>' : mv > 0 ? `<span class="mv up">▲${mv}</span>` : mv < 0 ? `<span class="mv dn">▼${-mv}</span>` : '<span class="mv">–</span>';
-    return `<li style="--c:${esc(teamColor(t.color, t.alternateColor, '#334155'))}"><span class="n">${r.current}</span>${logo ? `<img src="${esc(logo)}" alt="" loading="lazy">` : '<span></span>'}` +
+    return `<li style="--c:${esc(teamColor(t.color, t.alternateColor, '#334155'))}"><span class="n">${r.current}</span>${logo ? `<img src="${esc(L(logo))}" alt="" loading="lazy">` : '<span></span>'}` +
       `<span class="tm"><b>${esc(school)}</b><span>${esc(mascot)}</span></span><span class="rec">${esc(r.recordSummary || '')}</span>${tr}</li>`;
   }).join('');
   const set = cfp.br && cfp.br.set;
@@ -2781,7 +2896,7 @@ function cfpWizardHtml() {
     const picked = picks[k] === t.id, info = cfpTeamInfo(t.id);
     if (!info) loadCfbTeam(t.id);                   // record and conference standing
     return `<button type="button" class="wzteam${picked ? ' sel' : ''}" data-cs="${k}" data-ct="${esc(t.id)}" style="--c:${esc(t.color)};--fg:${contrast(t.color)}">` +
-      (t.logo ? `<img src="${esc(t.logo)}" alt="">` : '') + `<span class="ab">${esc(t.abbr)}</span><span class="nm">${esc(t.name)}</span>` +
+      (t.logo ? `<img src="${esc(L(t.logo))}" alt="">` : '') + `<span class="ab">${esc(t.abbr)}</span><span class="nm">${esc(t.name)}</span>` +
       `<span class="rec">${esc((info && info.rec) || t.rec || '–')}</span><span class="sub">#${t.seed} seed${info && info.standing ? ' • ' + esc(info.standing) : ''}</span>` +
       (typeof C.SLOTS[k][sides[k].indexOf(t.id)] === 'string' ? '<span class="sub adv">\u2714 Advanced in your bracket</span>' : '') +
       `<span class="go">${picked ? 'YOUR PICK' : 'PICK'}</span></button>`;
@@ -2796,7 +2911,7 @@ function cfpWizardHtml() {
     `<button type="button" class="btn alt" data-sub="full">Full bracket</button></div></div>`;
 }
 const cfpGameTeam = t => ({abbr: t.abbr, name: t.name, logo: t.logo, color: t.color || '#334155'});
-const champHtml = ch => `<div class="champ"${ch ? ` style="--c:${esc(ch.color || '#334155')}"` : ''}>${ch ? `${ch.logo ? `<img src="${esc(ch.logo)}" alt="">` : ''}<div><b>${esc(ch.name)}</b><span>Your champion • #${ch.seed} seed</span></div>`
+const champHtml = ch => `<div class="champ"${ch ? ` style="--c:${esc(ch.color || '#334155')}"` : ''}>${ch ? `${ch.logo ? `<img src="${esc(L(ch.logo))}" alt="">` : ''}<div><b>${esc(ch.name)}</b><span>Your champion • #${ch.seed} seed</span></div>`
   : '<div><b>No champion picked yet</b><span>Pick the national championship game.</span></div>'}</div>`;
 const tiebreakHtml = (b, editable) => `<div class="tbrow"><span>Tiebreaker: total points in the title game</span>` +
   (editable ? `<input id="cfptb" type="number" inputmode="numeric" min="0" max="250" placeholder="e.g. 52" value="${typeof (b || {}).tb === 'number' ? b.tb : ''}">` : `<b>${typeof (b || {}).tb === 'number' ? b.tb : '—'}</b>`) + '</div>';
@@ -2897,7 +3012,7 @@ function treeHtml(br, picks, {editable = false, sc = null, stats = false, proj =
     const mark = picked ? (res === 'wrong' || res === 'dead' ? '✗' : '✓') : '';        // ✓ your pick (green once it's right)
     const cls = 'trw' + (picked ? ' sel' : '') + (res === 'right' || res === 'wrong' || res === 'dead' ? ' ' + res : '') + (editable ? ' tap' : '');
     return `<${editable ? 'button type="button"' : 'div'} class="${cls}" data-cs="${k}" data-ct="${esc(id)}" style="--c:${esc(t.color || '#334155')}">` +
-      `<span class="sd">${t.seed || ''}</span>${t.logo ? `<img src="${esc(t.logo)}" alt="" loading="lazy">` : '<i></i>'}<span class="nm">${esc(t.abbr || t.name || '')}</span>` +
+      `<span class="sd">${t.seed || ''}</span>${t.logo ? `<img src="${esc(L(t.logo))}" alt="" loading="lazy">` : '<i></i>'}<span class="nm">${esc(t.abbr || t.name || '')}</span>` +
       `<span class="sc">${gt ? gt.score : ''}</span><span class="mk">${mark}</span>${picked ? `<span class="sr">, ${res === 'right' ? 'your pick, right' : res === 'wrong' || res === 'dead' ? 'your pick, wrong' : 'your pick'}</span>` : ''}</${editable ? 'button' : 'div'}>`;
   };
   const box = k => {
@@ -2909,7 +3024,7 @@ function treeHtml(br, picks, {editable = false, sc = null, stats = false, proj =
   const ch = !proj && picks.f && br.teams[picks.f];
   return `<div class="tree edgy"><svg class="tlines" aria-hidden="true"></svg>${col('First Round', ['r1', 'r2', 'r3', 'r4'])}${col('Quarterfinals', ['q1', 'q2', 'q3', 'q4'])}` +
     `${col('Semifinals', ['s1', 's2'])}${col('Championship', ['f'])}<div class="tcol"><h5>Champion</h5><div class="tbs"><div class="tch" data-slot="champ"${ch ? ` style="--c:${esc(ch.color || '#334155')}"` : ''}>` +
-    (ch ? `${ch.logo ? `<img src="${esc(ch.logo)}" alt="">` : ''}<b>${esc(ch.name)}</b><span>#${ch.seed} seed</span>` : `<b>${proj ? 'TBD' : '—'}</b>`) + '</div></div></div></div>';
+    (ch ? `${ch.logo ? `<img src="${esc(L(ch.logo))}" alt="">` : ''}<b>${esc(ch.name)}</b><span>#${ch.seed} seed</span>` : `<b>${proj ? 'TBD' : '—'}</b>`) + '</div></div></div></div>';
 }
 
 /** Lines from each game to the next round's game it feeds. The line a picked winner travels along is gold, and a
@@ -2972,7 +3087,7 @@ function projectionHtml() {
   if (!poll || poll === 'none') return projHead(null) + '<div class="cfpinfo">No rankings for that week.</div>';
   const f = C.projectField(poll.ranks, p.confs, p.leaders), br = C.projectedBracket(f.field);
   const champs = f.field.filter(t => t.auto);
-  const rows = f.field.map(t => `<li style="--c:${esc(t.color || '#334155')}"><span class="n">${t.seed}</span>${t.logo ? `<img src="${esc(t.logo)}" alt="" loading="lazy">` : '<span></span>'}` +
+  const rows = f.field.map(t => `<li style="--c:${esc(t.color || '#334155')}"><span class="n">${t.seed}</span>${t.logo ? `<img src="${esc(L(t.logo))}" alt="" loading="lazy">` : '<span></span>'}` +
     `<span class="tm"><b>${esc(t.name)}</b><span>${t.auto ? `<em class="ab">AUTO BID</em> ${esc(t.conf)} champion` : t.seed <= 4 ? 'First-round bye' : esc(t.conf || 'At-large')}${t.seed <= 4 && t.auto ? ' • bye' : ''}</span></span>` +
     `<span class="rec">${esc(t.rec)}</span><span class="mv">${t.rank ? '#' + t.rank : 'NR'}</span></li>`).join('');
   const out = f.out.map(t => `${esc(t.name)} (#${t.rank})`).join(', ');
@@ -3083,7 +3198,7 @@ function cfpBoardHtml() {
   const body = rows.map(r => {
     const ch = r.champ && br.teams[r.champ];
     return `<tr data-view="${esc(r.name)}"${r.name === me ? ' class="mine"' : ''}><td><span class="rk${r.rank <= 3 ? ' r' + r.rank : ''}">${r.rank}</span>${esc(r.name)}</td><td><b>${r.pts}</b></td><td>${r.max}</td>` +
-      `<td style="text-align:left">${ch ? `${ch.logo ? `<img src="${esc(ch.logo)}" alt="">` : ''}${esc(ch.abbr)}${br.slot.f.winner ? (br.slot.f.winner === r.champ ? ' ✓' : ' ✗') : ''}` : '—'}</td>` +
+      `<td style="text-align:left">${ch ? `${ch.logo ? `<img src="${esc(L(ch.logo))}" alt="">` : ''}${esc(ch.abbr)}${br.slot.f.winner ? (br.slot.f.winner === r.champ ? ' ✓' : ' ✗') : ''}` : '—'}</td>` +
       (fin ? `<td>${r.tb ?? '—'}</td>` : '') + '</tr>';
   }).join('');
   return `<div class="cfphead"><h2>Bracket standings</h2><p>${fin ? 'Final' : 'Tap a player to see their bracket. Max is the most points they can still reach.'}</p></div>` +
@@ -3160,14 +3275,14 @@ function pickChip(g, ab = myLivePick(g), label = 'Your pick') {
   const done = g.state === 'post';
   const cls = d > 0 ? 'win' : d < 0 ? 'lose' : '';
   const word = d === 0 ? 'tied' : done ? (d > 0 ? `won by ${d}` : `lost by ${-d}`) : (d > 0 ? `winning by ${d}` : `losing by ${-d}`);
-  return `<span class="lpick ${cls}">${t.logo ? `<img src="${esc(t.logo)}" alt="">` : ''}${label}: ${esc(ab)} • ${word}</span>`;
+  return `<span class="lpick ${cls}">${t.logo ? `<img src="${esc(L(t.logo))}" alt="">` : ''}${label}: ${esc(ab)} • ${word}</span>`;
 }
 const ballWas = {};                                     // game id -> team with the ball last time (the ball slides in when it changes)
 function liveRow(g, side) {
   const t = g[side], o = side === 'away' ? g.home : g.away, has = g.state === 'in' && g.sit.pos && g.sit.pos === t.id;
   const moved = has && ballWas[g.id] !== undefined && ballWas[g.id] !== t.id;
   if (has) setTimeout(() => { ballWas[g.id] = t.id; });
-  return `<div class="lrow ${t.score > o.score ? 'lead' : t.score < o.score ? 'trail' : ''}">${t.logo ? `<img src="${esc(t.logo)}" alt="">` : '<span></span>'}` +
+  return `<div class="lrow ${t.score > o.score ? 'lead' : t.score < o.score ? 'trail' : ''}">${t.logo ? `<img src="${esc(L(t.logo))}" alt="">` : '<span></span>'}` +
     `<span class="nm">${t.rank ? `<i class="rkn">${t.rank}</i>` : ''}${esc(t.abbr)}<small>${esc(t.rec || '')}</small></span>` +
     `<span class="pos">${has ? `<i class="ball${moved ? ' moved' : ''}" title="Has the ball">${ic('ball')}</i><span class="sr">has the ball</span>` : ''}</span><span class="lsc" data-roll="l${esc(g.id)}${side}">${t.score}</span></div>`;
 }
@@ -3187,7 +3302,7 @@ setInterval(tickCounts, 1000);
 function liveEmpty(list, none, ranked) {
   const up = list.filter(g => g.state === 'pre' && Date.parse(g.date) > Date.now()).sort(byDate);
   const name = t => (ranked && t.rank ? `<i class="rkn">${t.rank}</i>` : '') + esc(t.abbr);
-  const mini = g => `<div class="nmu">${g.away.logo ? `<img src="${esc(g.away.logo)}" alt="">` : ''}<b>${name(g.away)}</b><span>${ranked ? 'vs' : '@'}</span><b>${name(g.home)}</b>${g.home.logo ? `<img src="${esc(g.home.logo)}" alt="">` : ''}</div>`;
+  const mini = g => `<div class="nmu">${g.away.logo ? `<img src="${esc(L(g.away.logo))}" alt="">` : ''}<b>${name(g.away)}</b><span>${ranked ? 'vs' : '@'}</span><b>${name(g.home)}</b>${g.home.logo ? `<img src="${esc(L(g.home.logo))}" alt="">` : ''}</div>`;
   let html;
   if (!up.length) html = `<div class="lempty"><b>${esc(none)}</b>Check back on game day.</div>`;
   else {
@@ -3277,7 +3392,7 @@ function pbpBox(d) {
     const open = x.current ? !openDrives.has('-' + x.id) : openDrives.has(x.id);
     const rcls = x.current ? '' : x.score ? ' sc' : /fumble|interception|downs|safety/i.test(x.result) ? ' to' : '';
     return `<details class="drv${x.current ? ' cur' : ''}" data-drive="${esc(x.id)}"${open ? ' open' : ''}><summary>` +
-      `${x.logo ? `<img src="${esc(x.logo)}" alt="" class="hb">` : '<span></span>'}` +
+      `${x.logo ? `<img src="${esc(L(x.logo))}" alt="" class="hb">` : '<span></span>'}` +
       `<span>${esc(x.team)} ${x.current ? '(on the field)' : ''}<small>${esc(x.desc)}</small></span><span class="res${rcls}">${esc(x.result)}<span class="chev">\u203A</span></span></summary>` +
       plays(x.plays) + '</details>';
   }).join('') + '</div>';
@@ -3316,7 +3431,7 @@ function keepGamePlace(box, update) {
 /** One game's page: score, situation, win chance, quarters, team stats, leaders, play-by-play, scoring plays. */
 function gameHtml(g, s, chip, back) {
   const d = s && s.d, A = g.away, H = g.home;
-  const team = (t, o) => `<div class="gteam ${t.score < o.score && g.state !== 'pre' ? 'trail' : ''}">${t.logo ? `<img src="${esc(t.logo)}" alt="">` : ''}` +
+  const team = (t, o) => `<div class="gteam ${t.score < o.score && g.state !== 'pre' ? 'trail' : ''}">${t.logo ? `<img src="${esc(L(t.logo))}" alt="">` : ''}` +
     `<b>${t.rank ? `<i class="rkn">${t.rank}</i>` : ''}${esc(t.abbr)}</b><small>${esc(t.rec || '')}</small><span class="gs" data-roll="g${esc(g.id)}${esc(t.abbr)}">${g.state === 'pre' ? '' : t.score}</span></div>`;
   const status = g.state === 'in' ? `<span class="q">● ${esc(g.detail)}</span>` : g.state === 'post' ? `<span class="fin">${esc(g.detail || 'Final')}</span>` : kickoff(g);
   let html = `<button type="button" class="gback" ${back}="1">${ic('chev-l')}Live games</button>` +
@@ -3362,7 +3477,7 @@ function gameHtml(g, s, chip, back) {
     if (lrows) html += `<div class="wzbox"><h4>Game leaders</h4><div class="cmp ld">${lrows}</div></div>`;
     html += pbpBox(d);
     if (d.scoring.length) html += `<div class="wzbox"><h4>Scoring plays</h4>` + d.scoring.slice().reverse().map(p =>
-      `<div class="splay">${p.logo ? `<img src="${esc(p.logo)}" alt="" class="hb">` : '<span></span>'}<span>${esc(p.text)}<small>Q${esc(p.q)} • ${esc(p.clock)} • ${esc(p.team)}</small></span>` +
+      `<div class="splay">${p.logo ? `<img src="${esc(L(p.logo))}" alt="" class="hb">` : '<span></span>'}<span>${esc(p.text)}<small>Q${esc(p.q)} • ${esc(p.clock)} • ${esc(p.team)}</small></span>` +
       `<span class="ss">${esc(p.a)}–${esc(p.h)}</span></div>`).join('') + '</div>';
   }
   return html;
@@ -3400,8 +3515,24 @@ async function submitNeedEmail() {
 async function api(path, body) {
   const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
   const j = await r.json().catch(() => ({error: `The server isn't set up for this yet (HTTP ${r.status}).`}));
-  if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+  if (!r.ok) throw Object.assign(new Error(j.error || 'HTTP ' + r.status), {status: r.status});   // the server answered (no status: it didn't)
   return j;
+}
+/** Idempotency keys for buttons that do something on the server once (netlify/functions/lib/once.mjs): a tap gets a
+ *  key, and the next tap reuses it only if the server's answer never arrived (or it was still working), so that tap gets
+ *  the first answer instead of doing it all again. A new key after an answer, or after 10 minutes. */
+const opKeys = {};
+function opKey(name) {
+  const k = opKeys[name];
+  if (k && Date.now() - k.t < 10 * 60e3) return k.id;
+  const id = crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+  opKeys[name] = {id, t: Date.now()};
+  return id;
+}
+/** Runs a once-only server call with its key; the key is kept for the next tap only when no answer came back. */
+async function apiOnce(name, path, body) {
+  try { const j = await api(path, {...body, key: opKey(name)}); delete opKeys[name]; return j; }
+  catch (e) { if (e.status && e.status !== 409) delete opKeys[name]; throw e; }
 }
 async function requestReset() {
   const m = $('#fgmsg'), u = $('#fguser').value.trim().toLowerCase();
@@ -3432,9 +3563,10 @@ async function finishReset() {
 }
 async function adminResetPassword(name) {
   const u = name.toLowerCase();
-  const p = prompt(`New password for ${u} (at least 6 characters):`);
-  if (p === null) return;
-  if (p.length < 6) { toast('The password needs at least 6 characters'); return; }
+  const r = await ask(`New password for ${u}`, "Their old password stops working. Tell them the new one; they can change it in Settings > Account.",
+    {ok: 'Set password', field: {label: 'New password', value: newPassword(), check: v => v.length < 6 ? 'At least 6 characters.' : ''}});
+  if (!r) return;
+  const p = r.value;
   try { await api('/api/admin-password', {idToken: await idToken(), user: u, password: p}); toast(`Password changed for ${u}`); }
   catch (e) { toast(e.message); }
 }
@@ -3506,7 +3638,7 @@ async function testPush() {
 let lastTab = 'picks';
 // ---- Settings: an index of grouped rows (yours, then the administrator's); each row opens its own page. Your pages
 // live in #prof and the administrator's in #admin; the header with the way back is shared.
-const PAGES = {account: 'Account', notify: 'Notifications', league: 'League', layout: 'Layout', players: 'Players', add: 'Add a player',
+const PAGES = {account: 'Account', notify: 'Notifications', appearance: 'Appearance', league: 'League', layout: 'Layout', players: 'Players', add: 'Add a player',
   emails: 'Player emails', privacy: 'Pick privacy', ranking: 'Standings', names: 'Team names', competition: 'Competition', celebrations: 'Celebrations',
   sending: 'Emails & notifications', cfp: 'College Football Playoff', rules: 'Database rules', backups: 'Backups', archive: 'Season archive', leagues: 'Leagues',
   activity: 'Activity'};
@@ -3515,6 +3647,7 @@ const ADMIN_PAGES = new Set(['players', 'add', 'emails', 'privacy', 'ranking', '
 const PAGE_HELP = {
   account: () => 'Your email is where your reminders before picks lock and your results after each week go.',
   notify: () => 'Choose your own emails and phone notifications. Phone notifications also need to be turned on at the top of this page (on iPhone, open Pick\'Em from your Home Screen first).',
+  appearance: () => 'Dark is the original look. Light is easier to read in bright light. Match phone switches between them with your phone\'s own dark mode. Each phone keeps its own choice.',
   league: () => "You're in more than one league. Choose which one this phone shows.",
   layout: () => 'The unfolded iPhone Duo, iPads and computers get two columns: the list on the left and the chosen game on the right. Every phone uses one column.',
   players: () => `The players in ${esc(league)}. Tap \u2026 beside a name to make or change their picks (for someone who sent them to you; each game locks at kickoff), set them aside (they're left off the Scorecard and Standings and get no reminders; their picks are kept), set a new password, rename them (their picks and brackets move with them) or remove them.`,
@@ -3542,6 +3675,7 @@ function showSetPage() {
   $('#settitle').textContent = p ? PAGES[p] : '';
   $('#sethelp').classList.toggle('hide', !p || !PAGE_HELP[p]);
   window.scrollTo(0, 0);
+  syncBack();
 }
 function openSettings(page) {
   if (!page || !PAGES[page] || (ADMIN_PAGES.has(page) && !isAdmin())) { openProfile(); return; }
@@ -3555,6 +3689,7 @@ function renderSetValues() {
   const v = (k, txt, warn) => { const el = document.querySelector(`[data-val="${k}"]`); if (el) { el.textContent = txt || ''; el.classList.toggle('warn', !!warn); } };
   v('account', savedEmail || 'Add your email', !savedEmail);
   v('notify', pushOn ? 'On' : pushOn === false ? 'Off' : '');
+  v('appearance', THEMES[themeChoice()]);
   v('league', league);
   const admin = isAdmin();
   $('#setadmin').classList.toggle('hide', !admin);
@@ -3584,11 +3719,13 @@ async function openProfile(page = null) {
   $('#row-league').classList.toggle('hide', leagues.length < 2);
   ['#pfemailmsg', '#pfpassmsg'].forEach(k => { $(k).textContent = ''; $(k).classList.remove('ok'); });
   ['#pfcur', '#pfnew', '#pfnew2', '#pfemailpw'].forEach(k => { $(k).value = ''; });
+  hidePasswords();
   $('#pfemailpwrow').classList.add('hide');
   showTab('prof');
   setPage = page && PAGES[page] && !ADMIN_PAGES.has(page) ? page : null; showSetPage();
   renderPush(); loadPrefs();
   $('#layoutsel').value = LS('layout') || 'auto'; checkDuo();
+  document.querySelectorAll('#themes input').forEach(i => { i.checked = i.value === themeChoice(); });
   $('#row-layout').classList.toggle('hide', !duoScreen() && !wideScreen() && (LS('layout') || 'auto') === 'auto');   // two-column screens only
   renderSetValues();
   if (isAdmin() && rulesState === null) checkRules(false).then(renderSetValues);
@@ -3710,11 +3847,12 @@ function allSetFx() {
 function celebrate({icon, title, text, colors, logo}) {
   const box = $('#cele');
   box.innerHTML = `<div class="celebg" data-celeok></div><div class="celebox" role="dialog" aria-modal="true" aria-labelledby="celet">` +
-    (logo ? `<img class="celelogo" src="${esc(logo)}" alt="">` : `<div class="celeicon" aria-hidden="true">${icon}</div>`) +
+    (logo ? `<img class="celelogo" src="${esc(L(logo))}" alt="">` : `<div class="celeicon" aria-hidden="true">${icon}</div>`) +
     `<h2 id="celet">${esc(title)}</h2><p>${esc(text)}</p><button type="button" class="btn" data-celeok>Nice!</button></div>`;
   box.classList.remove('hide');
   setTimeout(() => { const b = box.querySelector('.btn'); if (b) b.focus(); }, 50);
   confetti(colors, {from: 'center', count: 170});
+  syncBack();
 }
 $('#cele').addEventListener('click', e => {
   if (!e.target.closest('[data-celeok]')) return;
@@ -3808,7 +3946,17 @@ async function openHelp(section) {
     `<p><b>Lock.</b> Every bracket locks at the first playoff kickoff, and nobody sees anyone else's until then.</p></section>` +
     `<section id="h-phone"><h4>On your phone</h4>` +
     `<p>Add Pick'Em to your Home Screen to open it like an app and get notifications (on iPhone, in Safari: tap Share, then Add to Home Screen). Tap your picture at the top right for Settings, where you choose your emails and notifications.</p>` +
-    `<p>Everything updates by itself. To check again, pull down at the top of any page.</p></section>`);
+    `<p>Everything updates by itself. To check again, pull down at the top of any page.</p></section>` +
+    `<section id="h-faq" class="faq"><h4>Common questions</h4>` + [
+      ['I forgot my password', "On the login screen, tap Forgot password? and a reset link goes to the email on your account. No email on it? Ask your league's administrator to set a new password."],
+      ['I picked the wrong team', 'Tap the other team, any time before kickoff. To start the week again, tap Clear my picks for this week at the bottom of Picks; Undo brings them back.'],
+      ["Why can't I change a pick?", 'Each pick locks when its game kicks off, by the clock on the server, so nobody can pick after the game has started.'],
+      ['A score looks wrong', "Scores come from ESPN and update every few seconds during games. Pull down to check again. If a final result is still wrong, tell your league's administrator."],
+      ['Who can see my picks?', hidden ? "Everyone in your league, once each game kicks off. Until then they're hidden." : 'Everyone in your league, on the Scorecard, as soon as you make them.'],
+      ['How do I stop emails or notifications?', 'Settings, then Notifications. Each kind can be switched off on its own.'],
+    ].map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('') +
+    `<p class="faqhelp"><b>Something else?</b> Ask your league's administrator${firstAdmin ? ` (${esc(firstAdmin)})` : ''}, or reply to any Pick'Em email.</p>` +
+    `<p class="legal"><a href="privacy.html">Privacy</a> · <a href="terms.html">Terms</a></p></section>`);
   const el = section && document.getElementById('h-' + section);
   if (el) el.scrollIntoView({block: 'start'});
 }
@@ -3845,40 +3993,199 @@ function remindOffer() {
 
 // ---------------------------------------------------------------- sheets (the week list, comparing picks)
 let sheetFrom = null;
+function sheetOpen() { return $('#sheet').classList.contains('on'); }
+/** Opens the sheet (or, if it's open, puts new content in it). It slides up on a spring; closing slides it down, and
+ *  either can be reversed halfway (a transition, not a one-way animation), so a quick close-then-open never sticks. */
 function openSheet(title, html) {
-  sheetFrom = document.activeElement;
+  const sh = $('#sheet'), was = sheetOpen();
+  if (!was) sheetFrom = document.activeElement;
   $('#sheettitle').textContent = title; $('#sheetbody').innerHTML = html;
-  $('#sheet').classList.remove('hide'); document.body.classList.add('noscroll');
-  $('#sheet .sheetx').focus();
+  clearTimeout(closeSheet.h);
+  sh.classList.remove('hide'); document.body.classList.add('noscroll');
+  if (!was) { void sh.offsetWidth; sh.classList.add('on'); }
+  $('#sheet .sheetx').focus({preventScroll: true});
+  syncBack();
 }
 function closeSheet() {
   const sh = $('#sheet');
-  if (sh.classList.contains('hide') || sh.classList.contains('closing')) return;
+  if (!sheetOpen()) return;
   sheetGame = null;
   if (tnEdit) { tnSave(); tnEdit = null; }                // the team names editor: save what was being typed
-  const done = () => { sh.classList.remove('closing'); sh.querySelector('.sheetbox').style.transform = ''; sh.classList.add('hide'); };
-  if (reduced()) done(); else { sh.classList.add('closing'); setTimeout(done, 220); }
+  sh.classList.remove('on'); sh.querySelector('.sheetbox').style.transform = '';
+  clearTimeout(closeSheet.h);
+  closeSheet.h = setTimeout(() => { if (!sheetOpen()) sh.classList.add('hide'); }, 300);
   document.body.classList.remove('noscroll');
-  if (sheetFrom && sheetFrom.focus) sheetFrom.focus();
+  if (sheetFrom && sheetFrom.focus) sheetFrom.focus({preventScroll: true});
+  syncBack();
 }
-// Drag a sheet down by its top (or anywhere, while it's scrolled to the top) to close it
-const sdrag = {y0: null, dy: 0};
+// Drag a sheet down by its top (or anywhere, while it's scrolled to the top) to close it: far enough, or a quick flick
+const sdrag = {y0: null, dy: 0, v: 0, t: 0};
 $('#sheet').addEventListener('touchstart', e => {
   const box = $('#sheet .sheetbox');
   sdrag.y0 = e.touches.length === 1 && (e.target.closest('.sheethead, .grab') || box.scrollTop <= 0) && !e.target.closest('input, select, textarea, .tree, .tw') ? e.touches[0].clientY : null;
-  sdrag.dy = 0;
+  sdrag.dy = 0; sdrag.v = 0; sdrag.t = e.timeStamp;
 }, {passive: true});
 $('#sheet').addEventListener('touchmove', e => {
   if (sdrag.y0 === null) return;
-  sdrag.dy = e.touches[0].clientY - sdrag.y0;
-  if (sdrag.dy <= 0) { sdrag.dy = 0; return; }
-  const box = $('#sheet .sheetbox'); box.style.transition = 'none'; box.style.transform = `translateY(${sdrag.dy}px)`;
+  const dy = Math.max(0, e.touches[0].clientY - sdrag.y0), dt = Math.max(1, e.timeStamp - sdrag.t);
+  sdrag.v = .7 * ((dy - sdrag.dy) / dt) + .3 * sdrag.v; sdrag.dy = dy; sdrag.t = e.timeStamp;   // px per ms, smoothed
+  const box = $('#sheet .sheetbox'); box.style.transition = 'none'; box.style.transform = dy ? `translateY(${dy}px)` : '';
 }, {passive: true});
-$('#sheet').addEventListener('touchend', () => {
+$('#sheet').addEventListener('touchend', e => {
   if (sdrag.y0 === null) return;
-  const box = $('#sheet .sheetbox'), dy = sdrag.dy; sdrag.y0 = null; box.style.transition = '';
-  if (dy > 110) closeSheet(); else box.style.transform = '';
+  const box = $('#sheet .sheetbox'), {dy} = sdrag, fresh = e.timeStamp - sdrag.t < 80;
+  sdrag.y0 = null; box.style.transition = '';
+  if (dy > 110 || (dy > 24 && fresh && sdrag.v > .45)) closeSheet(); else box.style.transform = '';
 });
+
+// ---- Search: one box for pages, settings, weeks, this week's teams and players (Settings > Search on a phone; the
+// magnifier at the top on a wider screen; / or Ctrl+K / Cmd+K on a keyboard). Plus keyboard shortcuts, hinted on hover.
+const SEARCH_WORDS = {account: 'email password login', notify: 'notifications reminders alerts push email', appearance: 'theme dark light mode colors night day', league: 'switch database',
+  layout: 'columns duo ipad', players: 'people members list set aside password rename remove', add: 'invite new player login create',
+  emails: 'addresses', privacy: 'hide hidden picks kickoff', ranking: 'rank tiebreaker percent', names: 'team names nicknames custom',
+  competition: 'crown streak upset awards race', celebrations: 'confetti', sending: 'reminders send results pause', cfp: 'college bracket',
+  rules: 'database firebase security', backups: 'restore undo copy download', archive: 'season history', leagues: 'database new league', activity: 'log history who'};
+const keyboardish = () => matchMedia('(hover: hover) and (pointer: fine)').matches;
+function searchItems() {
+  const items = [], add = (label, hint, fn, more = {}) => items.push({label, hint, fn, ...more});
+  const nfl = fn => () => { if (mode !== 'nfl') setMode('nfl'); fn(); };
+  add('Picks', 'Page', nfl(() => $('#t-picks').click()), {words: 'pick games make', key: '2'});
+  add('Scorecard', 'Page', nfl(() => showTab('score')), {words: 'scores results week', key: '3'});
+  add('Standings', 'Page', nfl(() => showTab('stand')), {words: 'leaderboard rank season table', key: '4'});
+  add('Live', 'Page', nfl(() => { liveGame = null; showTab('live'); }), {words: 'scores now playing', key: '1'});
+  if (cfp.s.on) add('College Football Playoff', 'Page', () => setMode('cfp'), {words: 'cfp bracket college top 25'});
+  add('Settings', 'Page', () => openProfile(), {words: 'profile account', key: ','});
+  add('How it works', 'Help', () => openHelp(''), {words: 'help rules scoring points faq questions tiebreaker lock'});
+  if (keyboardish()) add('Keyboard shortcuts', 'Help', showShortcuts, {words: 'keys', key: '?'});
+  for (const [k, name] of Object.entries(PAGES)) {
+    if ((ADMIN_PAGES.has(k) && !isAdmin()) || (k === 'league' && leagues.length < 2) || (k === 'layout' && $('#row-layout').classList.contains('hide'))) continue;
+    add(name, ADMIN_PAGES.has(k) ? 'League admin' : 'Settings', () => openSettings(k), {words: SEARCH_WORDS[k] || ''});
+  }
+  for (const g of games) for (const side of ['away', 'home']) {
+    const t = g[side], o = g[side === 'away' ? 'home' : 'away'], d = new Date(g.date);
+    add(nameOf(t).name, `${side === 'away' ? 'at' : 'vs'} ${nameOf(o).name}` + (isNaN(d) ? '' : ' · ' + d.toLocaleDateString([], {weekday: 'short'})),
+      nfl(() => openMatchup(g.id)), {words: `${t.abbr} ${t.name} team game`, team: t});
+  }
+  const me = myProfile();
+  if (me) for (const p of profiles) if (p !== me) add(p, 'Compare picks with you', () => openCompare(p, wk()), {words: 'player compare vs', player: p});
+  PERIODS.forEach((p, i) => add(p.label, `${season}` + (`${season}-${p.type}-${p.week}` === live.key ? ' · this week' : ''),
+    nfl(() => { setPeriod(i, i > PERIODS.indexOf(period) ? 1 : -1); showTab('picks'); }), {words: 'week jump', week: true}));
+  return items;
+}
+function searchScore(it, q) {
+  const L = it.label.toLowerCase(), W = (it.words || '').toLowerCase();
+  if (L === q) return 5;
+  if (L.startsWith(q)) return 4;
+  if (L.split(/[\s.'-]+/).some(w => w.startsWith(q))) return 3;
+  if (W.split(/\s+/).some(w => w.startsWith(q))) return 2;
+  if (L.includes(q)) return 1.5;
+  return q.split(/\s+/).every(w => L.includes(w) || W.includes(w)) ? 1 : 0;
+}
+let searchList = [];
+function renderSearch() {
+  const q = ($('#srchin') || {}).value.trim().toLowerCase(), all = searchItems();
+  searchList = q ? all.map((it, i) => ({it, s: searchScore(it, q) - i / 1e4})).filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 30).map(x => x.it)
+    : all.filter(it => !it.week && !it.team && !it.player).slice(0, 12);
+  $('#srchres').innerHTML = searchList.length ? searchList.map((it, i) =>
+    `<li><button type="button" class="srow" data-sr="${i}">` +
+    (it.team && it.team.logo ? `<img src="${esc(L(it.team.logo))}" alt="" loading="lazy">` : it.player ? avHtml(it.player) : ic(it.week ? 'clock' : it.hint === 'Page' ? 'chev-r' : it.hint === 'Help' ? 'help' : 'more')) +
+    `<span class="srl"><b>${esc(it.label)}</b><small>${esc(it.hint)}</small></span>${it.key && keyboardish() ? `<kbd>${esc(it.key)}</kbd>` : ''}</button></li>`).join('')
+    : `<li class="muted srnone">Nothing called "${esc(q)}". Try a team, a week, a player or a setting.</li>`;
+}
+function openSearch() {
+  if (screen !== 'app') return;
+  openSheet('Search', `<div class="srch">${ic('search')}<input id="srchin" type="search" placeholder="Pages, settings, weeks, teams, players" aria-label="Search" ` +
+    `autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-controls="srchres"></div>` +
+    `<ul class="srchres" id="srchres" aria-label="Results"></ul>` + (keyboardish() ? '<p class="kbdhint"><kbd>↑</kbd><kbd>↓</kbd> to move, <kbd>Enter</kbd> to open, <kbd>Esc</kbd> to close</p>' : ''));
+  renderSearch();
+  $('#srchin').focus();
+}
+function runSearch(i) {
+  const it = searchList[i];
+  if (!it) return;
+  const opensSheet = /^(How it works|Keyboard shortcuts)$/.test(it.label) || it.team || it.player;
+  if (!opensSheet) closeSheet();
+  it.fn();
+}
+$('#sheet').addEventListener('input', e => { if (e.target.id === 'srchin') renderSearch(); });
+$('#sheet').addEventListener('keydown', e => {
+  if (!$('#srchres')) return;
+  const rows = [...document.querySelectorAll('#srchres .srow')], at = rows.indexOf(document.activeElement);
+  if (e.target.id === 'srchin' && e.key === 'Enter') { e.preventDefault(); runSearch(0); return; }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (!rows.length || (e.target.id !== 'srchin' && at < 0)) return;
+    e.preventDefault();
+    const n = e.key === 'ArrowDown' ? at + 1 : at - 1;
+    if (n < 0) $('#srchin').focus(); else rows[Math.min(n, rows.length - 1)].focus();
+  }
+});
+$('#sheet').addEventListener('click', e => { const r = e.target.closest('[data-sr]'); if (r) runSearch(+r.dataset.sr); });
+$('#srchbtn').onclick = openSearch;
+$('#setsearch').onclick = openSearch;
+
+const SHORTCUTS = [['/', 'Search (also Ctrl+K or ⌘K)'], ['1 2 3 4', 'The tabs along the bottom, left to right'], ['[ ]', 'The week before or after'],
+  ['T', 'This week’s picks'], ['R', 'Check for new scores and picks'], [',', 'Settings'], ['← →', 'One at a time: the game before or after'], ['Esc', 'Close what’s open'], ['?', 'This list']];
+function showShortcuts() {
+  openSheet('Keyboard shortcuts', `<dl class="keys">${SHORTCUTS.map(([k, what]) => `<dt>${k.split(' ').map(x => `<kbd>${esc(x)}</kbd>`).join(' ')}</dt><dd>${esc(what)}</dd>`).join('')}</dl>`);
+}
+document.addEventListener('keydown', e => {
+  if (screen !== 'app' || e.defaultPrevented || e.isComposing || $('#ask').open) return;
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); if (sheetOpen() && $('#srchin')) $('#srchin').focus(); else openSearch(); return; }
+  if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest('input, select, textarea, [contenteditable]') || sheetOpen()) return;
+  const tabs = [...document.querySelectorAll('.tabbar .tabs:not(.hide) [role=tab]')].filter(b => !b.classList.contains('hide'));
+  const nflOnly = f => () => { if (mode === 'nfl') f(); };
+  const act = {'/': openSearch, '?': showShortcuts, ',': () => openProfile(), t: goHome, T: goHome, r: refreshNow, R: refreshNow,
+    '[': nflOnly(() => $('#wkprev').click()), ']': nflOnly(() => $('#wknext').click()),
+    1: () => tabs[0] && tabs[0].click(), 2: () => tabs[1] && tabs[1].click(), 3: () => tabs[2] && tabs[2].click(), 4: () => tabs[3] && tabs[3].click()}[e.key];
+  if (act) { e.preventDefault(); act(); }
+});
+/** On a computer, hovering a button says its shortcut. */
+function keyHints() {
+  if (!keyboardish()) return;
+  const hint = (sel, label, keys) => { const b = $(sel); if (b) { b.title = `${label} (${keys})`; b.setAttribute('aria-keyshortcuts', keys.replace(/ or /g, ' ')); } };
+  ['#t-live', '#t-picks', '#t-score', '#t-stand'].forEach((id, i) => hint(id, $(id).textContent.trim(), String(i + 1)));
+  ['#c-live', '#c-top', '#c-br', '#c-lb'].forEach((id, i) => hint(id, $(id).textContent.trim(), String(i + 1)));
+  hint('#wkprev', 'Previous week', '['); hint('#wknext', 'Next week', ']'); hint('#acctbtn', 'Settings', ',');
+  hint('#srchbtn', 'Search', '/ or Ctrl+K'); hint('#brandbtn', "This week's picks", 'T');
+}
+keyHints();
+
+// ---- Back (Android's back button and gesture, a browser's or mouse's back button) closes what's on top, one thing at a
+// time, instead of leaving Pick'Em: the question, the sheet, a Settings page, Settings, a game, then the other tabs go
+// back to Picks. While there's something to close, one extra history entry stands in front of the page; Back uses it up,
+// closes one thing and puts it back if there's more. Closing things with their own buttons takes the entry away again.
+function backStep(run) {
+  const go = f => { if (run) f(); return true; };
+  if (screen !== 'app') return false;
+  if ($('#ask').open) return go(() => ask.done(false));
+  if (!$('#cele').classList.contains('hide')) return go(() => { $('#cele').classList.add('hide'); $('#cele').innerHTML = ''; });
+  if (sheetOpen()) return go(closeSheet);
+  const tab = TABS.find(n => !$('#' + n).classList.contains('hide'));
+  if ((tab === 'prof' || tab === 'admin') && setPage) return go(() => openProfile());   // a Settings page: back to Settings
+  if (tab === 'prof') return go(() => showTab(lastTab || 'picks'));
+  if (mode === 'cfp') {
+    if (clive.game && !isDuo) return go(() => { clive.game = null; renderCfp(); });
+    return go(() => setMode('nfl'));
+  }
+  if (tab === 'live' && liveGame && !isDuo) return go(() => { liveGame = null; renderLive(); });
+  if (tab && tab !== 'picks') return go(() => { $('#t-picks').click(); });
+  return false;
+}
+function syncBack() {
+  if (back.skip) return;                               // our own Back is on its way: look again once it lands
+  const want = backStep(false);
+  if (want && !back.guard) { history.pushState({pickem: 'back'}, ''); back.guard = true; }
+  else if (!want && back.guard) { back.guard = false; back.skip++; history.back(); }
+}
+addEventListener('popstate', () => {
+  if (back.skip) { back.skip--; syncBack(); return; }
+  if (!back.guard) return;                             // not ours (an entry left from before a reload): nothing to close
+  back.guard = false;
+  backStep(true);
+  syncBack();
+});
+// Most changes come from a tap or a key: look again just after each (the functions above also call it themselves)
+['click', 'keyup'].forEach(t => document.addEventListener(t, () => setTimeout(syncBack), true));
 
 // ---- team names: the chip at the top (NFL page) and choosing which names you see on this phone
 function updateNamesChip() {
@@ -3969,7 +4276,8 @@ async function newNamesProfile(from) {
   } catch (e) { m.classList.remove('ok'); m.textContent = e.message; }
 }
 async function renameNamesProfile(id) {
-  const to = (prompt('New name for this naming profile:', teamNames[id].name) || '').trim();
+  const r = await ask('Rename these team names', '', {ok: 'Rename', field: {label: 'Name', value: teamNames[id].name, check: v => v ? '' : 'Enter a name.'}});
+  const to = r ? r.value.slice(0, 200) : '';
   if (!to || to === teamNames[id].name) return;
   try {
     await tnCall('PUT', `/names/${id}/name`, to);
@@ -3979,7 +4287,7 @@ async function renameNamesProfile(id) {
 }
 async function deleteNamesProfile(id) {
   const name = teamNames[id].name, c = namesCfg();
-  if (!confirm(`Delete the naming profile "${name}"? Players using it go back to the league default.`)) return;
+  if (!await ask(`Delete "${name}"?`, 'Players using these team names go back to the league default.', {ok: 'Delete', danger: true})) return;
   try {
     await tnCall('DELETE', '/names/' + id);
     const rest = {...teamNames}; delete rest[id]; teamNames = rest; setlsl(league, 'names', teamNames);
@@ -3993,7 +4301,7 @@ async function deleteNamesProfile(id) {
 let tnEdit = null, tnTimer = 0;
 function openTeamEditor(id, i = 0) {
   tnEdit = {id, i, pending: null};
-  loadNflTeams().then(() => { if (tnEdit && tnEdit.id === id && !$('#sheet').classList.contains('hide')) tnShow(false); });
+  loadNflTeams().then(() => { if (tnEdit && tnEdit.id === id && sheetOpen()) tnShow(false); });
   openSheet(teamNames[id].name, tnHtml());
   setTimeout(() => { const f = $('#tnin'); if (f) f.focus(); }, 60);
 }
@@ -4002,7 +4310,7 @@ function tnHtml() {
   const val = String((((teamNames[id] || {}).teams) || {})[tm.abbr] || '');
   return `<div class="tned" style="--c:${esc(info.color || '#334155')}">` +
     `<div class="tnpos"><b>${esc(tm.div)}</b><span>${i + 1} of 32</span></div><div class="wzbar"><span style="width:${(i + 1) / 32 * 100}%"></span></div>` +
-    `<div class="tnteam" data-abbr="${esc(tm.abbr)}"><img src="${esc(nflLogo(tm.abbr))}" alt="${esc(real)}"></div>` +    // just the logo
+    `<div class="tnteam" data-abbr="${esc(tm.abbr)}"><img src="${esc(L(nflLogo(tm.abbr)))}" alt="${esc(real)}"></div>` +    // just the logo
     `<label for="tnin" class="tnlabel">Custom name</label>` +
     `<input id="tnin" type="text" value="${esc(val)}" placeholder="Blank keeps the real name" autocomplete="off" autocapitalize="words" enterkeyhint="${i === 31 ? 'done' : 'next'}">` +
     `<p class="tnsave" id="tnsave" role="status"></p>` +
@@ -4271,9 +4579,9 @@ $('#sheet').addEventListener('click', e => {
     $('#sheetbody').innerHTML = compareHtml(comparing.other, comparing.key);
   }
 });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('#cele').classList.contains('hide')) { $('#cele').classList.add('hide'); $('#cele').innerHTML = ''; } else closeSheet(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#ask').open) { if (!$('#cele').classList.contains('hide')) { $('#cele').classList.add('hide'); $('#cele').innerHTML = ''; } else closeSheet(); } });
 document.addEventListener('keydown', e => {             // while a sheet is open, Tab stays inside it
-  if (e.key !== 'Tab' || $('#sheet').classList.contains('hide')) return;
+  if (e.key !== 'Tab' || !sheetOpen() || $('#ask').open) return;
   const f = [...$('#sheet .sheetbox').querySelectorAll('button, [href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])')].filter(x => !x.disabled && x.offsetParent !== null);
   if (!f.length) return;
   const first = f[0], last = f[f.length - 1];
@@ -4292,7 +4600,7 @@ $('main').addEventListener('touchmove', swipeMove, {passive: true});
 $('main').addEventListener('touchend', swipeEnd, {passive: true});
 // The arrow keys move between games in One at a time (when not typing and nothing's open on top)
 document.addEventListener('keydown', e => {
-  if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.target.closest('input, select, textarea, .rvtrack, .race, .tabbar') || !$('#sheet').classList.contains('hide')) return;
+  if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.target.closest('input, select, textarea, .rvtrack, .race, .tabbar') || sheetOpen() || $('#ask').open) return;
   if ($('#picks').classList.contains('hide') || !$('#games .wz')) return;
   if (wzGo(e.key === 'ArrowLeft' ? -1 : 1)) e.preventDefault();
 });
@@ -4306,7 +4614,12 @@ $('#testmail').onclick = sendTestEmail;
 $('#ns-save').onclick = saveNotify;
 const saveNotifySoon = soon(saveNotify, 600);
 $('#nsbox').addEventListener('change', e => {           // every change saves itself (pausing everything asks first)
-  if (e.target.id === 'ns-paused' && e.target.checked && !confirm('Pause all emails and notifications for everyone?')) { e.target.checked = false; return; }
+  if (e.target.id === 'ns-paused' && e.target.checked) {
+    const box = e.target; box.checked = false;
+    ask('Pause everything?', 'No emails or notifications go to anyone until you turn this off.', {ok: 'Pause'})
+      .then(yes => { if (yes) { box.checked = true; saveNotifySoon(); } });
+    return;
+  }
   saveNotifySoon();
 });
 $('#newdbbtn').onclick = createDatabase;
@@ -4315,7 +4628,7 @@ $('#rkbox').addEventListener('change', e => { if (e.target.closest('.rkopts, #rk
 $('#rksave').addEventListener('click', saveRanking);
 $('#fxbox').addEventListener('change', e => { if (e.target.matches('[data-fx]')) saveFx(e.target); });
 $('#admbox').addEventListener('change', e => { if (e.target.matches('[data-cx]')) saveCx(e.target); });
-$('#rulesbtn').onclick = () => { if (confirm('Install the latest database rules from the app? This replaces the rules in Firebase.')) checkRules(true); };
+$('#rulesbtn').onclick = async () => { if (await ask('Install the latest rules?', 'This replaces the database rules in Firebase with the ones that came with this version of the app.', {ok: 'Install'})) checkRules(true); };
 $('#newdb').addEventListener('keydown', e => { if (e.key === 'Enter') createDatabase(); });
 $('#ns-now').onclick = sendReminderNow;
 $('#ns-leads').addEventListener('click', e => {
@@ -4452,6 +4765,11 @@ setInterval(() => {                                   // CFP page: live bracket 
   const busyDay = cfp.br && cfp.br.games.some(g => g.state === 'in' || (g.state === 'pre' && Math.abs(Date.parse(g.date) - Date.now()) < 3 * 3600e3));
   if (busyDay || Date.now() - cfp.at > 600000) loadCfp(true);
 }, 60000);
+$('#skip').onclick = () => { const v = document.querySelector('main .view:not(.hide)') || $('main'); v.setAttribute('tabindex', '-1'); v.focus(); };
+// Tapping the tab you're already on goes back to the top of it (as on iPhone and Android)
+document.querySelectorAll('.tabbar [role=tab]').forEach(b => b.addEventListener('click', () => {
+  if (b.classList.contains('on') && window.scrollY > 0) window.scrollTo({top: 0, behavior: reduced() ? 'auto' : 'smooth'});
+}, true));
 $('#t-picks').onclick = () => { resetWizard(); autoView(); animateList = true; renderPicks(); showTab('picks'); };
 $('#t-score').onclick = () => showTab('score');
 $('#t-stand').onclick = () => showTab('stand');
@@ -4464,6 +4782,11 @@ $('#sttitle').addEventListener('change', e => {
 $('#lgbtn').onclick = doLogin;
 $('#lgpass').addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
 $('#lguser').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#lgpass').focus(); } });
+/** Every password box back to dots (after it's been saved, or when the page opens again). */
+function hidePasswords() {
+  document.querySelectorAll('[data-show]').forEach(b => { const i = document.getElementById(b.dataset.show); if (i) i.type = 'password';
+    b.textContent = 'Show'; b.setAttribute('aria-pressed', 'false'); b.setAttribute('aria-label', 'Show password'); });
+}
 document.addEventListener('click', e => {                 // Show / Hide on a password box
   const b = e.target.closest('[data-show]'); if (!b) return;
   const i = document.getElementById(b.dataset.show), show = i.type === 'password';
@@ -4498,6 +4821,7 @@ $('#nelogout').onclick = () => { clearLocalData(); logout(''); };
 $('#neskip').onclick = () => { setLS('emailskip.' + auth.user, Date.now()); afterLogin(); };   // asked again in 30 days; Profile has the email too
 $('#acctlogout').onclick = manualLogout;
 $('#layoutsel').addEventListener('change', e => { setLS('layout', e.target.value); checkDuo(); });
+$('#themes').addEventListener('change', e => { setLS('theme', e.target.value); if (window.applyTheme) window.applyTheme(); renderSetValues(); haptic(); });
 addEventListener('resize', checkDuo);
 checkDuo();
 if (window.ResizeObserver) new ResizeObserver(measureHeader).observe($('.top'));

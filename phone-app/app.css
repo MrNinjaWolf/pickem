@@ -50,6 +50,32 @@
 @supports (transition-timing-function:linear(0,1)){
   :root{--spring:linear(0, 0.029, 0.102, 0.203, 0.319, 0.44, 0.557, 0.665, 0.761, 0.843, 0.911, 0.964, 1.005, 1.034, 1.053, 1.063, 1.068, 1.067, 1.063, 1.057, 1.049, 1.041, 1.033, 1.025, 1.018, 1.013, 1.008, 1.004, 1)}
 }
+/* Light (Settings > Appearance, set by theme.js before the page draws): the same tokens, flipped. Surfaces are white
+   cards on a pale gray page; the text steps of gold, red and green go darker so they read on white, and the gold
+   buttons take white text. Fills and tints stay as they are. */
+:root[data-theme=light]{
+  color-scheme:light;
+  --bg:oklch(.965 .005 262);
+  --s1:oklch(1 0 0);
+  --s2:oklch(.955 .006 262);
+  --s3:oklch(.925 .008 262);
+  --s4:oklch(.88 .012 262);
+  --line:oklch(.3 .03 262/.13);
+  --line2:oklch(.3 .03 262/.26);
+  --text:oklch(.2 .03 262);
+  --text2:oklch(.42 .025 262);
+  --text3:oklch(.49 .025 262);
+  --you:oklch(.52 .12 66);
+  --on-you:oklch(1 0 0);
+  --you-tint:oklch(.85 .16 84/.3);
+  --danger-1:oklch(.4 .14 27);--danger:oklch(.5 .19 27);
+  --success:oklch(.47 .1 160);
+  --warning:oklch(.5 .12 52);
+  --info:oklch(.48 .14 255);
+  --danger-tint:oklch(.56 .20 27/.12);--success-tint:oklch(.62 .13 160/.15);--warning-tint:oklch(.7 .13 52/.16);--info-tint:oklch(.62 .14 255/.14);
+  --shine:oklch(1 0 0/.7);
+}
+:root[data-theme=light] td.pk.ok .res,:root[data-theme=light] td.pk.bad .res{color:oklch(1 0 0)}
 /* team colors (set inline as --c): kept in a lightness band so every team shows on the dark page, with readable text on top */
 [style*="--c"]{--tc:var(--c);--on-tc:var(--fg,#fff)}
 @supports (color:oklch(from red l c h)){
@@ -67,6 +93,11 @@ button{font:inherit;color:inherit;cursor:pointer}
 img{user-select:none;-webkit-user-drag:none}
 .hide{display:none!important}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+/* for the keyboard: the first Tab shows a way past the header straight to the page */
+.skip{position:fixed;left:var(--sp3);top:calc(env(safe-area-inset-top) + var(--sp2));z-index:60;transform:translateY(-200%);padding:10px 16px;border:0;border-radius:var(--r-md);
+  background:var(--text);color:var(--bg);font-weight:700;font-size:var(--t15)}
+.skip:focus-visible{transform:none}
+main:focus{outline:none}
 .sprite{position:absolute;width:0;height:0;overflow:hidden}
 .ic{width:1.25em;height:1.25em;flex:none;fill:none;stroke:currentColor;stroke-width:var(--icw,2);stroke-linecap:round;stroke-linejoin:round;vertical-align:-.25em}
 .num,.sc,.lsc,.rec,.stat,.cnt,.tile b,td,.cd,.gs,.rvsc{font-variant-numeric:tabular-nums}
@@ -111,7 +142,13 @@ textarea{width:100%;resize:vertical;line-height:1.4}
 :where(.tabs button,.iconbtn,.lsw button,.seg button,.wkmid,.brand,.me):active:not(:disabled){transform:scale(.92)}
 
 /* ---------- top bar: the mark (and NFL | CFP), the week, you */
-.top{--topx:var(--sp3);position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px solid var(--line);padding:env(safe-area-inset-top) var(--topx) 0}
+.top{--topx:var(--sp3);position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px solid transparent;transition:border-color .2s,background-color .2s;padding:env(safe-area-inset-top) var(--topx) 0}
+html.scrolled .top{border-bottom-color:var(--line)}
+/* frosted: the page shows through, blurred, as it scrolls under the top bar and the tab bar */
+@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+  html.scrolled .top{background:color-mix(in oklch,var(--bg) 80%,transparent);backdrop-filter:saturate(1.5) blur(18px);-webkit-backdrop-filter:saturate(1.5) blur(18px)}
+  html:not(.rail) .tabbar{background:color-mix(in oklch,var(--s1) 84%,transparent);backdrop-filter:saturate(1.5) blur(18px);-webkit-backdrop-filter:saturate(1.5) blur(18px)}
+}
 /* On a deploy preview (anything but the live site): says so, and which database it saves to */
 .testbar{margin:0 calc(-1 * var(--topx));padding:3px var(--topx);background:var(--warning);color:var(--bg);font-size:var(--t12);font-weight:700;text-align:center;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -798,6 +835,22 @@ tr.mine td{background:var(--s2)}
 .pfform input,.pfform select,.panel>input,.panel>select{width:100%}
 .setpage>select{width:100%}
 #pfemailpwrow label{display:block;margin:var(--sp3) 0 6px;font-size:var(--t13);color:var(--text2);font-weight:600}
+/* Settings > Appearance: three cards, each a small picture of the page in those colors (the same in either theme) */
+.themes{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--sp2);min-width:0;margin:0;padding:0;border:0}
+.themes legend{padding:var(--sp3) 0 var(--sp2);font-size:var(--t13);font-weight:600;color:var(--text2)}
+.themeopt{position:relative;display:flex;flex-direction:column;align-items:center;gap:var(--sp2);padding:var(--sp2) var(--sp2) var(--sp3);border-radius:var(--r-md);background:var(--s2);box-shadow:inset 0 0 0 1px var(--line);font-size:var(--t14);font-weight:600;text-align:center;cursor:pointer;transition:box-shadow .2s,background .2s}
+.themeopt input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.themeopt:has(input:checked){background:var(--you-tint);box-shadow:inset 0 0 0 2px var(--you)}
+.themeopt:has(input:focus-visible){outline:2px solid var(--text);outline-offset:2px}
+.tswatch{display:flex;flex-direction:column;justify-content:flex-end;gap:5px;width:100%;aspect-ratio:4/3;padding:9px;border-radius:var(--r-sm);background:#0b1324;box-shadow:inset 0 0 0 1px oklch(.55 .02 262/.35)}
+.tswatch i{display:block;height:9px;border-radius:4px;background:#222c44}
+.tswatch i:last-child{width:58%;background:oklch(.85 .16 84)}
+.tswatch.light{background:#f3f4f7}
+.tswatch.light i{background:#fff;box-shadow:0 0 0 1px oklch(.3 .03 262/.14)}
+.tswatch.light i:last-child{background:oklch(.52 .12 66);box-shadow:none}
+.tswatch.auto{container-type:inline-size;background:linear-gradient(90deg,#f3f4f7 50%,#0b1324 50%)}   /* half of each, split down the middle */
+.tswatch.auto i{background:linear-gradient(90deg,#fff 50%,#222c44 50%) 0 0/100cqw 100%}
+.tswatch.auto i:last-child{background:linear-gradient(90deg,oklch(.52 .12 66) 50%,oklch(.85 .16 84) 50%) 0 0/100cqw 100%}
 .sw{display:flex;align-items:center;justify-content:space-between;gap:var(--sp3);min-height:52px;padding:8px 0;font-size:var(--t15);cursor:pointer}
 .sw+.sw,.sws>*+.sw,.sws>.sw+*{border-top:1px solid var(--line)}
 .sw span{flex:1;min-width:0;line-height:1.35}
@@ -915,28 +968,104 @@ tr.mine td{background:var(--s2)}
 .login .addrow .btn{width:auto;margin-top:0}
 .forgot{margin-top:var(--sp2);padding-top:var(--sp3);border-top:1px solid var(--line)}
 .pwwrap{position:relative}
-.pwwrap input{padding-right:76px}
+.pwwrap input{padding-right:76px;width:100%}
+.pwwrap.grow{flex:1;min-width:0}
 .pwshow{position:absolute;right:4px;top:50%;transform:translateY(-50%);border:0;background:var(--s3);color:var(--text);border-radius:8px;min-height:36px;padding:6px 12px;font-weight:600;font-size:var(--t13)}
 .pwshow:active{transform:translateY(-50%) scale(.94)}
 .noacc .btn.full{margin-top:var(--sp2)}
+/* How it works > Common questions: tap a question for its answer */
+.faq details{border-top:1px solid var(--line)}
+.faq details:last-of-type{border-bottom:1px solid var(--line)}
+.faq summary{display:flex;align-items:center;justify-content:space-between;gap:var(--sp3);min-height:48px;padding:6px 2px;font-weight:650;font-size:var(--t15);cursor:pointer;list-style:none}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary::after{content:"";flex:none;width:8px;height:8px;margin-right:6px;border:solid var(--text3);border-width:0 2px 2px 0;transform:rotate(45deg);transition:transform .25s var(--ease)}
+.faq details[open] summary::after{transform:rotate(-135deg)}
+#sheet .faq details p{margin:0 2px var(--sp3);color:var(--text2)}
+#sheet .faq .faqhelp{margin-top:var(--sp4)}
+/* privacy.html and terms.html: a page of plain text */
+.doc{max-width:680px;margin:0 auto;padding:calc(env(safe-area-inset-top) + var(--sp5)) max(var(--sp5),env(safe-area-inset-right)) calc(env(safe-area-inset-bottom) + var(--sp8)) max(var(--sp5),env(safe-area-inset-left));line-height:1.55}
+.doc h1{font-family:var(--display);font-size:var(--t34);font-weight:800;margin:var(--sp4) 0 var(--sp1)}
+.doc h2{font-size:var(--t20);font-weight:800;margin:var(--sp6) 0 var(--sp2)}
+.doc p,.doc li{font-size:var(--t17);color:var(--text2)}
+.doc p{margin:0 0 var(--sp3)}
+.doc b{color:var(--text)}
+.doc ul,.doc ol{padding-left:1.2em;margin:0 0 var(--sp3)}
+.doc li{margin-bottom:var(--sp2)}
+.doc a{color:var(--text);text-underline-offset:3px}
+.docback{display:inline-flex;align-items:center;min-height:44px;font-weight:700;font-size:var(--t15)}
+.docfoot{margin-top:var(--sp8)!important;padding-top:var(--sp4);border-top:1px solid var(--line);font-size:var(--t14)!important}
+.docfoot a{display:inline-block;padding:10px 0}
+/* the links to them: under the login box and at the bottom of Settings */
+.legal{margin:var(--sp4) 0 0;text-align:center;color:var(--text3);font-size:var(--t13)}
+.legal a{display:inline-block;padding:12px 8px;color:var(--text2);text-decoration:none}
 .nf .cardbox{text-align:center}
 .nf .mark{width:64px;height:64px;margin:0 auto var(--sp4);display:block}
 a.btn{text-decoration:none}
 
 /* ---------- sheets: the dimmed page behind, a handle to drag down */
 .sheet{position:fixed;inset:0;z-index:40;display:flex;align-items:flex-end;justify-content:center}
-.sheetbg{position:absolute;inset:0;background:oklch(0 0 0/.55);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);animation:fade .2s var(--ease)}
+/* open and close are transitions on .on (not one-way animations), so either can turn around halfway */
+.sheetbg{position:absolute;inset:0;background:oklch(0 0 0/.55);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);opacity:0;transition:opacity .25s var(--ease)}
+.sheet.on .sheetbg{opacity:1}
 .sheetbox{position:relative;width:100%;max-width:560px;max-height:88vh;max-height:88dvh;overflow:auto;background:var(--s1);border-radius:var(--r-xl) var(--r-xl) 0 0;
-  padding:var(--sp3) var(--sp4) calc(var(--sp5) + env(safe-area-inset-bottom));transition:transform .3s var(--spring);animation:sheetUp .45s var(--spring)}
-@media (min-width:700px){.sheet{align-items:center}.sheetbox{border-radius:var(--r-xl);animation:dlgIn .35s var(--spring)}.grab{display:none}.sheet.closing .sheetbox{animation:fadeOut .2s forwards}}
+  padding:var(--sp3) var(--sp4) calc(var(--sp5) + env(safe-area-inset-bottom));transform:translateY(100%);transition:transform .45s var(--spring)}
+.sheet.on .sheetbox{transform:none}
+.sheet:not(.on) .sheetbox{transition-duration:.26s;transition-timing-function:var(--ease)}
+.sheet:not(.on){pointer-events:none}
+@media (min-width:700px){.sheet{align-items:center}.grab{display:none}
+  .sheetbox{border-radius:var(--r-xl);opacity:0;transform:translateY(16px) scale(.96);transition:transform .35s var(--spring),opacity .2s var(--ease)}
+  .sheet.on .sheetbox{opacity:1;transform:none}}
 .grab{width:40px;height:5px;border-radius:3px;background:var(--s4);margin:0 auto var(--sp2)}
 .sheethead{display:flex;align-items:center;justify-content:space-between;gap:10px;position:sticky;top:calc(var(--sp3) * -1);background:var(--s1);padding:4px 0 var(--sp2);z-index:3}
 .sheethead h2{font-size:var(--t20);font-weight:800}
 .sheetx{width:44px;height:44px;border-radius:50%;background:var(--s3);color:var(--text2)}
 .sheetx .ic{width:18px;height:18px;--icw:2.4}
-.sheet.closing .sheetbox{animation:sheetDown .22s var(--ease) forwards}
-.sheet.closing .sheetbg{animation:fadeOut .22s var(--ease) forwards}
 body.noscroll{overflow:hidden}
+/* search (openSearch() in app.js): a box, then results as rows */
+.searchrow{display:flex;align-items:center;gap:var(--sp3);width:100%;min-height:44px;margin:0 0 var(--sp4);padding:0 var(--sp3);border:1px solid var(--line);border-radius:var(--r-md);
+  background:var(--s1);color:var(--text3);font-size:var(--t15);text-align:left}
+.searchrow span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.searchrow .ic{flex:none;width:18px;height:18px}
+.srchbtn{display:none}
+@media (min-width:700px){.srchbtn{display:grid}}
+.srch{position:relative;display:flex;align-items:center;margin-bottom:var(--sp2)}
+.srch .ic{position:absolute;left:13px;width:18px;height:18px;color:var(--text3);pointer-events:none}
+.srch input{width:100%;padding-left:40px}
+.srch input::-webkit-search-cancel-button{-webkit-appearance:none}
+.srchres{list-style:none;margin:0;padding:0}
+.srow{display:flex;align-items:center;gap:var(--sp3);width:100%;min-height:52px;padding:6px var(--sp2);border:0;border-radius:var(--r-sm);background:none;color:var(--text);text-align:left}
+.srow:focus-visible{background:var(--s3);outline:none}
+.srow>.ic,.srow>img,.srow>.av{flex:none;width:28px;height:28px}
+.srow>.ic{padding:5px;color:var(--text3)}
+.srow>img{object-fit:contain}
+.srl{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.srl b{font-weight:650;font-size:var(--t15);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.srl small{color:var(--text3);font-size:var(--t13)}
+.srnone{padding:var(--sp4) var(--sp2);font-size:var(--t15)}
+kbd{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 6px;border:1px solid var(--line2);border-bottom-width:2px;border-radius:6px;
+  background:var(--s2);color:var(--text2);font:600 var(--t12)/1 var(--font)}
+.searchrow kbd,.srow kbd{flex:none}
+@media (hover:none),(pointer:coarse){.searchrow kbd{display:none}}
+.kbdhint{margin:var(--sp3) 2px 0;color:var(--text3);font-size:var(--t13)}
+.kbdhint kbd{margin-right:2px}
+.keys{display:grid;grid-template-columns:max-content 1fr;gap:var(--sp3) var(--sp4);align-items:center;margin:var(--sp2) 2px}
+.keys dt{display:flex;gap:4px}
+.keys dd{margin:0;color:var(--text2);font-size:var(--t15)}
+/* asking first (ask() in app.js): a small card in the middle, Cancel on the left, the action on the right */
+.ask{width:min(360px,calc(100vw - 2 * var(--sp4)));margin:auto;padding:var(--sp5) var(--sp5) var(--sp4);border:1px solid var(--line);border-radius:var(--r-xl);
+  background:var(--s1);color:var(--text);box-shadow:0 24px 60px oklch(0 0 0/.45)}
+.ask[open]{animation:dlgIn .3s var(--spring)}
+.ask::backdrop{background:oklch(0 0 0/.55);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);animation:fade .2s var(--ease)}
+.ask h2{font-size:var(--t20);font-weight:800;line-height:1.25;margin:0 0 var(--sp2)}
+.ask p{margin:0;color:var(--text2);font-size:var(--t15);line-height:1.45}
+.askfield{margin-top:var(--sp4)}
+.askfield label{display:block;font-size:var(--t13);font-weight:600;color:var(--text2);margin:0 0 6px}
+.askfield input{width:100%}
+.askfield .err:empty{display:none}
+.askcheck{display:flex;gap:var(--sp3);align-items:flex-start;margin-top:var(--sp4);font-size:var(--t15);line-height:1.35;cursor:pointer}
+.askcheck input{flex:none;width:22px;height:22px;margin:0;padding:0;accent-color:var(--text)}
+.askbtns{display:grid;grid-template-columns:1fr 1fr;gap:var(--sp2);margin-top:var(--sp5)}
+.askbtns .btn{padding:10px 12px}
 .sheet h4{margin:var(--sp4) 2px var(--sp2);font-size:var(--t14);font-weight:700;color:var(--text2)}
 .sheet h4:first-child{margin-top:var(--sp1)}
 #sheet section p{margin:0 0 var(--sp3);font-size:var(--t15);line-height:1.5}
@@ -990,7 +1119,7 @@ canvas.confetti{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;po
 .skels{display:grid;gap:var(--sp2)}
 .skel{position:relative;overflow:hidden;border-radius:var(--r-lg);background:var(--s1);animation:fade .3s var(--ease) both;animation-delay:calc(var(--i,0) * 60ms)}
 .skel i{display:block;border-radius:6px;background:var(--s2)}
-.skel::after{content:"";position:absolute;inset:0;transform:translateX(-100%);background:linear-gradient(90deg,transparent,oklch(1 0 0/.05),transparent);animation:shimmer 1.4s ease-in-out infinite}
+.skel::after{content:"";position:absolute;inset:0;transform:translateX(-100%);background:linear-gradient(90deg,transparent,var(--shine,oklch(1 0 0/.05)),transparent);animation:shimmer 1.4s ease-in-out infinite}
 .sk-card{display:grid;grid-template-columns:1fr 76px 1fr;gap:6px;padding:6px;height:68px}
 .sk-card i:nth-child(odd){border-radius:var(--r-md);background:var(--s2)}
 .sk-card i:nth-child(2){background:none;display:flex;align-items:center;justify-content:center}
@@ -1032,10 +1161,35 @@ canvas.confetti{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;po
 .swapping{animation:blurOut .14s ease-in forwards}
 .swapped{animation:blurIn .3s var(--spring) both}
 
+/* ---------- hit slop: small controls also take a tap from just around them, up to 44 points each way, without taking
+   more room on screen (an invisible layer that sticks out) */
+:where(.brand,.lsw button,#wkprev,#wknext,.wkmid,.seg button,.thbtn,.chip,.chips button,.pwshow){position:relative}
+:where(.brand,.lsw button,#wkprev,#wknext,.wkmid,.seg button,.thbtn,.chip,.chips button,.pwshow)::after{content:"";position:absolute;inset:min(0px,calc((100% - 44px) / 2))}
+select{min-height:44px}
+
+/* ---------- text that breaks well: headings balance their lines, paragraphs avoid a lonely last word */
+h1,h2,h3,h4,.celebox h2,.welcome h1,.howto h3,.sheethead h2{text-wrap:balance}
+p,li,dd,.muted{text-wrap:pretty}
+
+/* ---------- team logos come from ESPN: one that's slow to arrive shows a disc in the team's color where it will be
+   (after a moment, so a logo that's already on the phone never flashes it), and the disc goes once the logo loads */
+img[src*="espncdn.com"]:not(.ld){animation:logoWait 0s .15s forwards}
+@keyframes logoWait{to{box-shadow:inset 0 0 0 99px color-mix(in oklch,var(--tc,var(--s4)) 45%,var(--s2));border-radius:50%}}
+
+/* ---------- continuous corners where the browser draws them (the curve eases into the straight edge, as on an
+   iPhone's icons); each radius grows a little to look as round as before. Circles and pills stay round. */
+@supports (corner-shape:squircle){
+  :root{--r-xl:32px;--r-lg:27px;--r-md:19px;--r-sm:14px;--r-xs:8px}
+  *,*::before,*::after{corner-shape:squircle}
+  .me,.av,#t-live.has::after,#c-live.has::after,.chip,.nchip,.team.sel::after,.st.live .dot,.odds span,.rvlive::before,.drow .dpk,td.pk img,td.pk .res,.sclive,
+  .wkw span,.lmeta .q::before,.lpick,.sit .tag,.rk25 li::before,.cfpbar .stat,.trw::before,.sw input,.sw input::after,.chips button,.sheetx,.wkgrid .dot,
+  .cmpt tr.diff td.gm::before,#toast.team::before,#toast button,.sk-lcard i,.cnt,.dot,.res,.tabind,.grab,img{corner-shape:round}
+}
+
 /* ---------- desktop: surfaces lighten on hover (nothing fades) */
 @media (hover:hover) and (pointer:fine){
   .btn:hover:not(:disabled){filter:brightness(1.08)}
-  .btn.alt:hover:not(:disabled),.iconbtn:hover:not(:disabled),.setrow:hover,.drow:hover,.lcard:hover,.nopt:hover,.pmenu button:hover,.wkgrid button:hover,.chips button:hover,.pills button:hover,.roundbar button:hover{background-color:var(--s3)}
+  .btn.alt:hover:not(:disabled),.iconbtn:hover:not(:disabled),.setrow:hover,.drow:hover,.srow:hover,.searchrow:hover,.lcard:hover,.nopt:hover,.pmenu button:hover,.wkgrid button:hover,.chips button:hover,.pills button:hover,.roundbar button:hover{background-color:var(--s3)}
   .team:hover:not(.sel),.wzteam:hover{filter:brightness(1.08)}
   .tabs button:hover,.lsw button:hover,.seg button:hover{color:var(--text)}
   .linkbtn:hover,.thbtn:hover{color:var(--text)}
@@ -1054,8 +1208,6 @@ canvas.confetti{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;po
 @keyframes fromL{from{opacity:0;transform:translateX(-20px)}to{opacity:1;transform:none}}
 @keyframes pop{0%{transform:scale(.9)}100%{transform:scale(1)}}
 @keyframes dlgIn{from{opacity:0;transform:translateY(16px) scale(.96)}to{opacity:1;transform:none}}
-@keyframes sheetUp{from{transform:translateY(70%);opacity:.3}to{transform:none;opacity:1}}
-@keyframes sheetDown{to{transform:translateY(100%)}}
 @keyframes reveal{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
 @keyframes spin{to{transform:rotate(360deg)}}
 @keyframes livePulse{0%{box-shadow:0 0 0 0 oklch(.72 .17 25/.7)}80%,100%{box-shadow:0 0 0 7px oklch(.72 .17 25/0)}}
@@ -1105,8 +1257,8 @@ td.pk.bad.land .in{animation:landBad .5s var(--ease)}
   @keyframes rzIn{from{opacity:1}to{opacity:1}}
   @keyframes advIn{from{opacity:0}to{opacity:1}}
   @keyframes splashIn{from{opacity:0}to{opacity:1}}
-  @keyframes sheetUp{from{opacity:0}to{opacity:1}}
-  @keyframes sheetDown{to{opacity:0}}
+  .sheetbox,.sheet.on .sheetbox{transform:none;opacity:0;transition:opacity .2s var(--ease)}
+  .sheet.on .sheetbox{opacity:1}
   @keyframes spin{from{opacity:.6}to{opacity:1}}
   @keyframes livePulse{from{opacity:1}to{opacity:1}}
   @keyframes draw{from{stroke-dashoffset:0}to{stroke-dashoffset:0}}
@@ -1127,3 +1279,20 @@ html.rail .tabs button.on{background:var(--s3)}
 html.rail .tabind{display:none}
 html.rail .tabs .cnt{top:2px;left:calc(50% + 4px)}
 html.rail #toast{bottom:calc(env(safe-area-inset-bottom) + var(--sp4))}
+
+/* ---------- printing (the Scorecard or Standings for the office wall): black on white, every row and column, no
+   controls. The page prints as it is on screen, so pick the week and the tab first. */
+@media print{
+  :root,:root[data-theme]{color-scheme:light;--bg:#fff;--s1:#fff;--s2:#f3f4f6;--s3:#e5e7eb;--s4:#d1d5db;--line:#d1d5db;--line2:#9ca3af;
+    --text:#000;--text2:#374151;--text3:#4b5563;--you:oklch(.5 .13 70);--on-you:#fff;--you-tint:oklch(.85 .16 84/.3);
+    --danger:oklch(.5 .2 27);--success:oklch(.45 .12 160);--warning:oklch(.5 .13 52);--info:oklch(.45 .15 255)}
+  html,body{background:#fff!important;color:#000}
+  .tabbar,#netbar,#toast,.sheet,.ask,#ptr,.skip,#testbar,.iconbtn,.me,.lsw,.srchbtn,#wkbanner,.clearrow,.rvclear,.offer,#cele,.searchrow,#viewsw,.ptabs{display:none!important}
+  .top{position:static;border:0!important;background:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+  #app{padding-bottom:0!important}
+  *,*::before,*::after{box-shadow:none!important;animation:none!important;transition:none!important;text-shadow:none!important}
+  .tw,.tw.sc{overflow:visible!important;max-height:none!important}
+  th,td:first-child,th:first-child{position:static!important}
+  tr,.lcard,.team,.wincard{break-inside:avoid}
+  a{color:inherit;text-decoration:none}
+}

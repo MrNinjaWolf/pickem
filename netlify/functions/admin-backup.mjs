@@ -4,11 +4,13 @@
 //   {"idToken": "...", "action": "restore", "id": "2026-12-05T09:15:03Z", "league": "family"}
 //       puts that league back the way it was in the copy. A copy of everything as it is now is saved first, so a
 //       restore can itself be undone (restore that copy).
+// Both take "key", the tap's idempotency key (lib/once.mjs): a retry after a lost answer gets the first answer again.
 // Copies are saved as the mailer login (the rules let it add a copy, never change one); a restore writes with the
 // service account, because it puts back picks the rules would refuse (games that have kicked off).
 import {caller, signInMailer, database, logEvent, missingDbSettings} from './lib/pickem.mjs';
 import {adminReady, adminDb} from './lib/admin.mjs';
 import {makeBackup, restorePatch, ID} from './lib/backup.mjs';
+import {once} from './lib/once.mjs';
 import {cfpSeason} from '../../phone-app/cfp-core.js';
 
 const reply = (body, status = 200) => new Response(JSON.stringify(body), {status, headers: {'content-type': 'application/json'}});
@@ -16,7 +18,7 @@ const when = id => new Date(id).toLocaleString('en-US', {timeZone: 'America/New_
 
 export default async req => {
   if (req.method !== 'POST') return reply({error: 'Use POST.'}, 405);
-  const {idToken, action, id, league} = await req.json().catch(() => ({}));
+  const {idToken, action, id, league, key} = await req.json().catch(() => ({}));
   const me = await caller(idToken);
   if (!me.admin) return reply({error: 'Only the administrator can do this.'}, 403);
   if (missingDbSettings().length) return reply({error: 'Netlify is missing ' + missingDbSettings().join(', ') + '.'}, 503);
@@ -29,9 +31,11 @@ export default async req => {
   };
   try {
     if (action === 'now') {
-      const made = await saveCopy(me.user);
-      await logEvent(q, me.user, 'Saved a backup');
-      return reply({ok: true, backup: made});
+      return reply({ok: true, ...await once(q, key, async () => {
+        const made = await saveCopy(me.user);
+        await logEvent(q, me.user, 'Saved a backup');
+        return {backup: made};
+      })});
     }
     if (action === 'restore') {
       const lg = String(league || '');
@@ -42,10 +46,12 @@ export default async req => {
       if (!copy || !copy.data) return reply({error: 'That copy is no longer there.'}, 404);
       const patch = restorePatch(copy.data, lg);
       if (!patch) return reply({error: `"${lg}" isn't in that copy (it was made before the league was).`}, 404);
-      const before = await saveCopy('restore', {lg, from: id});
-      await admin('PATCH', '/', patch);                // one update, so it all goes back or nothing does
-      await logEvent(q, me.user, `Restored "${lg}" to the backup from ${when(id)}`);
-      return reply({ok: true, before: before.id});
+      return reply({ok: true, ...await once(q, key, async () => {
+        const before = await saveCopy('restore', {lg, from: id});
+        await admin('PATCH', '/', patch);              // one update, so it all goes back or nothing does
+        await logEvent(q, me.user, `Restored "${lg}" to the backup from ${when(id)}`);
+        return {before: before.id};
+      })});
     }
     return reply({error: 'Unknown action.'}, 400);
   } catch (e) {

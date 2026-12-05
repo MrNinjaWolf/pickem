@@ -252,6 +252,13 @@
         ".validate": "!newData.exists() || (newData.child('t').isNumber() && newData.child('by').isString() && newData.child('size').isNumber())"
       }
     },
+    "once": {
+      ".read": "(auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'mailer@pickem.app')",
+      "$key": {
+        ".write": "(auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'mailer@pickem.app') && ((!data.exists() && newData.child('state').val() === 'running' && newData.child('t').val() === now) || (data.child('state').val() === 'running' && (!newData.exists() || (newData.child('state').val() === 'done' && newData.child('t').val() === data.child('t').val()))) || (!newData.exists() && data.child('t').val() < now - 86400000))",
+        ".validate": "!newData.exists() || ($key.matches(/^[A-Za-z0-9_-]{16,64}$/) && newData.child('t').isNumber() && (newData.child('state').val() === 'running' || newData.child('state').val() === 'done'))"
+      }
+    },
     "cfp": {
       "$season": {
         "lock": {

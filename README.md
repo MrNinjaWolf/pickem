@@ -8,7 +8,10 @@ A web app for weekly NFL picks, plus a College Football Playoff page. Netlify pu
 
 - `phone-app/index.html` (the page and its icon set), `app.css` and `app.js` (the app, loaded as a module). There's no build step.
   `fx.js` has the motion and feedback helpers, `fonts/` the self-hosted Archivo (with its license, `OFL.txt`), and
-  `404.html` the page for an address that doesn't exist.
+  `404.html` the page for an address that doesn't exist. `theme.js` applies Settings > Appearance before the page
+  draws. `privacy.html` and `terms.html` are the privacy policy and terms (linked from the login screen, Settings and
+  How it works; read them over and change anything that doesn't match how you run the league). `robots.txt` and
+  `sitemap.xml` are for search engines (they name `https://dak-nfl.netlify.app`, like the link previews).
 - `phone-app/pickem-core.js`: the logic the app and the server share, so they always agree (the weeks of a
   season, reading ESPN's games, standings and their ranking, which picks to show while picks are hidden).
 - `phone-app/cfp-core.js`: the College Football Playoff bracket, also shared with the server.
@@ -107,12 +110,36 @@ sees (useful if a future model needs the numbers adjusted in `duoScreen()` in `p
   will be saved when you're back online"). When the phone reconnects they're sent straight away, with a message
   that they're saved. CFP bracket picks work the same way, and a bracket waiting to be saved survives closing the
   app.
-- The login screen has a **Show** button for the password, and in Settings > Account the password is asked for only
-  when you change your email.
+- Every password box has a **Show** button, and in Settings > Account the password is asked for only when you change
+  your email.
 - **Settings** is a list of rows, each opening its own page (with a ⓘ for what the page is for): Account,
-  Notifications, League (in more than one), Layout (two-column screens), How it works and Log out; then, for the
-  administrator, the Admin pages (see Admin tools). Every switch and choice saves itself as you change it, and says
-  so; a new league shows a short checklist (add players, your email, install the database rules).
+  Notifications, Appearance, League (in more than one), Layout (two-column screens), How it works and Log out; then,
+  for the administrator, the Admin pages (see Admin tools). Every switch and choice saves itself as you change it, and
+  says so; a new league shows a short checklist (add players, your email, install the database rules).
+- **Appearance:** Dark (the original look, and the default), Light, or Match phone (follows the phone's own dark
+  mode, switching as it does). Each phone keeps its own choice. The light page uses ESPN's regular team logos, since
+  the dark-background versions have white outlines.
+- **Search** (Settings > Search on a phone; the magnifier at the top on a wider screen) finds any Settings page, a
+  week, this week's teams and the league's players, and jumps there. With a keyboard: **/** or **Ctrl+K** (⌘K)
+  opens it, **1-4** switch tabs, **[ ]** change weeks, **← →** move between games in One at a time, **t** goes to
+  this week's picks, **r** checks for new scores and picks, **,** opens Settings, **Esc** closes what's open, and
+  **?** lists them all. Buttons with a shortcut show it when the pointer rests on them.
+- **Asking first:** anything hard to take back (removing a player or a team-names profile, a new password, a send to
+  everyone, restoring a backup, logging out with picks still waiting to send) asks in the app's own dialog, with the
+  risky button in red.
+  **Clear my picks for this week** doesn't ask: it clears at once and the message at the bottom has **Undo**.
+- **Back and closing:** sheets follow your finger and can be flicked down to close; Android's back gesture (and the
+  browser's Back) closes the open sheet or dialog first, then steps back through Settings pages and tabs to Picks,
+  before it leaves the app. Tapping the tab you're on scrolls it back to the top.
+- **Help:** How it works ends with common questions (a forgotten password, the wrong team picked, why a pick can't
+  change, a score that looks wrong, who sees your picks, stopping emails or notifications) and who to ask: the
+  league's administrator.
+- **When something breaks:** if part of the app hits an error, a red bar says so with a **Reload** button (picks are
+  already saved). Printing a page (the Scorecard or Standings, say) gives a plain black-on-white copy without the
+  bars and buttons.
+- **Speed:** the weeks either side of the one you're looking at load in the background (and when your finger heads
+  for the arrows), so changing weeks is instant. If the network takes more than a couple of seconds when the app
+  opens, the copy saved on the phone opens instead and the new version is kept for next time.
 - **Feel** (`phone-app/fx.js` has the helpers; the rest is CSS in `app.css`). Everything you can tap shrinks a little
   and springs back; things that move to a place use one spring. Scores and totals roll to their new numbers. A tap
   you can feel (Android, and iPhone with Safari 18 or later) marks a pick, finishing the week's picks, pull to refresh
@@ -162,8 +189,8 @@ sees (useful if a future model needs the numbers adjusted in `duoScreen()` in `p
 - **Team names:** when the league uses custom team names, a chip on Picks (beside the view icons) shows which names
   you see; tap it to choose the league default, Regular names, or any of the league's profiles. The choice is kept
   on that phone. If the administrator makes everyone use one profile, the chip shows it with a lock.
-- **Logos and colors:** team logos are ESPN's versions made for dark backgrounds, resized by ESPN's image
-  service (much smaller downloads); if a team has none, the regular logo is used. The Scorecard shows each pick's
+- **Logos and colors:** team logos are ESPN's versions made for dark backgrounds (the regular ones on the light
+  page), resized by ESPN's image service (much smaller downloads); if a team has none, the regular logo is used. The Scorecard shows each pick's
   logo on a white circle, so it uses the regular logo there. Near-black team colors (Pittsburgh,
   Houston, Las Vegas) give way to the team's other color, and dark navies are lightened, so they show up.
 
@@ -357,6 +384,10 @@ The bracket logic is in `phone-app/cfp-core.js`, shared by the app and the email
   administrator opens the app, with its champion (and the CFP bracket winner when the CFP page is on); a switch in
   the box turns that off.
 - **Activity:** admin changes, password resets and manual sends from the last 6 months.
+- **Sent once, even on a bad connection:** each tap of a send, **Back up now** or **Restore** carries its own key
+  (`netlify/functions/lib/once.mjs`). If the answer is lost and the app tries again, the server sees the same key
+  and returns the first answer instead of sending the emails twice or making a second copy. Keys are kept in `/once`
+  for a day (the scheduled job deletes older ones); they need the latest database rules.
 - **Backups:** a copy of every league is saved once a day and kept for 30 days (see Backups below).
 - The scheduled job tidies up once a day: records for weeks over 60 days old, used or expired
   reset links, and activity older than 6 months.
@@ -422,7 +453,8 @@ request and the Tests checks) makes that the rule rather than a habit.
   server's packages fail it), and Dependabot proposes package updates.
 - `npm run shots`: screenshots of every page against a made-up league with real ESPN games (iPhone 13 size; add
   `-- --all` for iPhone SE, Pro Max and a computer, `-- --reduce` for Reduce Motion, `-- --big` for larger text,
-  `-- --settings` for every Settings page, `-- --slow` for the loading placeholders). It also checks that no page is
+  `-- --settings` for every Settings page, `-- --slow` for the loading placeholders, `-- --light` for the light
+  theme). It also checks that no page is
   wider than the screen, that a player named like an HTML tag stays text, that picks and settings save, and that the
   browser console stays clean. Needs Playwright (`npm install --no-save playwright && npx playwright install chromium`);
   the pictures go in `tests/visual/out/`.
