@@ -1,7 +1,9 @@
 // Screenshots of every page of the app, against a made-up league and real ESPN games, plus a few checks:
 // - no page scrolls sideways (at 320-430 px wide),
 // - a player named like an HTML tag stays text (nothing gets injected),
-// - no errors in the browser console.
+// - no errors in the browser console,
+// - accessibility: axe-core's WCAG 2 A and AA checks on each page, at the iPhone 13 size (needs axe-core, installed
+//   without saving: npm install --no-save axe-core; without it this check is skipped with a note).
 //
 // Needs Playwright with Chromium (not a dependency of the site):  npm install --no-save playwright && npx playwright install chromium
 // Run:  npm run shots              (iPhone 13 size)        npm run shots -- --all     (iPhone SE, 13, Pro Max and a computer)
@@ -9,19 +11,29 @@
 //       npm run shots -- --settings (every Settings page)  npm run shots -- --slow    (ESPN answers slowly: the placeholders)
 //       npm run shots -- --big     (larger text, like iPhone's Larger Text setting)
 //       npm run shots -- --light   (Settings > Appearance > Light; the pictures are named light-...)
+//       npm run shots -- --record  (also saves ESPN's answers in tests/visual/espn/, with the time they were saved)
+//       npm run shots -- --replay  (ESPN's saved answers instead of ESPN, and the clock set to when they were saved:
+//                                   the same games every time, no internet needed; team logos are plain circles.
+//                                   The GitHub workflow runs it this way.)
 // The pictures go in tests/visual/out/ (not saved in git).
 import {createRequire} from 'node:module';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import zlib from 'node:zlib';
+import crypto from 'node:crypto';
 
-const {chromium, devices} = createRequire(import.meta.url)('playwright');
+const req = createRequire(import.meta.url);
+const {chromium, devices} = req('playwright');
+let AXE = '';
+try { AXE = fs.readFileSync(req.resolve('axe-core/axe.min.js'), 'utf8'); } catch (e) { console.log('axe-core is not installed: the accessibility checks are skipped (npm install --no-save axe-core).'); }
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP = path.join(HERE, '../../phone-app');
 const OUT = path.join(HERE, 'out');
 const args = process.argv.slice(2);
 const ALL = args.includes('--all'), REDUCE = args.includes('--reduce'), SETTINGS = args.includes('--settings'), SLOW = args.includes('--slow'), BIG = args.includes('--big'), LIGHT = args.includes('--light');
+const RECORD = args.includes('--record'), REPLAY = args.includes('--replay');
 const ONLY = (args[args.indexOf('--only') + 1] || '').split(',').filter(x => args.includes('--only') && x);
 const SIZES = ALL ? [['se', devices['iPhone SE']], ['13', devices['iPhone 13']], ['max', devices['iPhone 15 Pro Max'] || devices['iPhone 14 Pro Max']],
   ['wide', {...devices['Desktop Chrome'], viewport: {width: 1280, height: 800}}]] : [['13', devices['iPhone 13']]];
@@ -41,6 +53,27 @@ const server = http.createServer((req, res) => {
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const BASE = `http://127.0.0.1:${server.address().port}`;
 
+// ---- ESPN: live, or the answers saved by --record (tests/visual/espn/<hash of the address>.json.gz)
+const FIX = path.join(HERE, 'espn');
+const fixFile = url => path.join(FIX, crypto.createHash('sha1').update(url).digest('hex').slice(0, 16) + '.json.gz');
+const LOGO = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" fill="#8a94a6"/></svg>');
+/** One answer from ESPN: {status, type, body}. Replaying, a saved one (or 404); recording, the live one is saved too. */
+async function espn(url) {
+  const api = new URL(url).hostname === 'site.api.espn.com';
+  if (REPLAY) {
+    if (!api) return {status: 200, type: 'image/svg+xml', body: LOGO};          // logos: a plain circle
+    try { return {status: 200, type: 'application/json', body: zlib.gunzipSync(fs.readFileSync(fixFile(url)))}; }
+    catch (e) { return {status: 404, type: 'application/json', body: Buffer.from('{}')}; }
+  }
+  const r = await fetch(url), body = Buffer.from(await r.arrayBuffer()), type = r.headers.get('content-type') || 'application/octet-stream';
+  if (RECORD && api && r.ok) { fs.mkdirSync(FIX, {recursive: true}); fs.writeFileSync(fixFile(url), zlib.gzipSync(body, {level: 9})); }
+  return {status: r.status, type, body};
+}
+const espnJson = async url => JSON.parse((await espn(url)).body.toString('utf8'));
+const CLOCK = path.join(FIX, 'clock.json');
+if (RECORD) { fs.mkdirSync(FIX, {recursive: true}); fs.writeFileSync(CLOCK, JSON.stringify({savedAt: new Date().toISOString()}) + '\n'); }
+const FIXED_TIME = REPLAY ? Date.parse(JSON.parse(fs.readFileSync(CLOCK, 'utf8')).savedAt) : 0;
+
 // ---- a made-up league: real games from ESPN, picks for eight players (one of them named like an HTML tag)
 const ESPN = 'https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard';
 const DB = 'https://demo-pickem.firebaseio.com', LG = 'Sunday Crew';
@@ -49,11 +82,11 @@ const PLAYERS = ['dakota', 'jordan', 'sam', 'riley', 'casey', 'morgan', 'taylor'
 const SKILL = {dakota: .66, jordan: .7, sam: .6, riley: .62, casey: .55, morgan: .64, taylor: .58, [XSS]: .6};
 let seed = 7;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-const cur = await (await fetch(ESPN)).json();
+const cur = await espnJson(ESPN);
 const YEAR = cur.season.year, NOW = cur.season.type === 2 ? cur.week.number : 18;
 const weeks = {};
 for (let w = 1; w <= Math.min(18, NOW + 1); w++) {
-  const j = await (await fetch(`${ESPN}?limit=100&dates=${YEAR}&seasontype=2&week=${w}`)).json();
+  const j = await espnJson(`${ESPN}?limit=100&dates=${YEAR}&seasontype=2&week=${w}`);
   weeks[w] = (j.events || []).map(e => {
     const c = e.competitions[0], h = c.competitors.find(x => x.homeAway === 'home'), a = c.competitors.find(x => x.homeAway === 'away');
     return {id: e.id, state: e.status.type.state, home: h.team.abbreviation, away: a.team.abbreviation, hw: h.winner, aw: a.winner};
@@ -98,8 +131,8 @@ async function fake(route) {
   if (/(^|\.)espn(cdn)?\.com$/.test(u.hostname)) {          // through Node, so it works wherever Node can reach ESPN
     if (SLOW && /scoreboard|summary/.test(u.pathname)) await new Promise(r => setTimeout(r, 6000));
     try {
-      const r = await fetch(u.href), body = Buffer.from(await r.arrayBuffer());
-      return route.fulfill({status: r.status, body, headers: {'content-type': r.headers.get('content-type') || 'application/octet-stream', 'access-control-allow-origin': '*'}});
+      const r = await espn(u.href);
+      return route.fulfill({status: r.status, body: r.body, headers: {'content-type': r.type, 'access-control-allow-origin': '*'}});
     } catch (e) { return route.abort(); }
   }
   return route.continue();
@@ -111,6 +144,7 @@ fs.mkdirSync(OUT, {recursive: true});
 const browser = await chromium.launch();
 for (const [size, device] of SIZES) {
   const ctx = await browser.newContext({...device, deviceScaleFactor: 1, timezoneId: 'America/Chicago', reducedMotion: REDUCE ? 'reduce' : 'no-preference'});
+  if (REPLAY) await ctx.clock.install({time: FIXED_TIME});    // the time the answers were saved, so the same games are live
   if (LIGHT) await ctx.addInitScript(() => { if (!localStorage.getItem('nflpickem.theme')) localStorage.setItem('nflpickem.theme', '"light"'); });
   if (BIG) await ctx.addInitScript(() => document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.fontSize = '137.5%'; }));
   const page = await ctx.newPage();
@@ -126,6 +160,12 @@ for (const [size, device] of SIZES) {
     // a page wider than the screen scrolls sideways, or (on a phone) makes the browser zoom out to fit it
     if (r.w > r.cw || r.vw > r.cw + 1) problems.push(`[${size}] ${name}: the page is wider than the screen (${Math.max(r.w, r.vw)}px in ${r.cw}px)`);
     if (r.xss) problems.push(`[${size}] ${name}: a player's name was read as HTML`);
+    if (AXE && size === '13') {                               // accessibility, once per page (the sizes share their markup)
+      if (!await page.evaluate(() => !!window.axe)) await page.evaluate(AXE);
+      const found = await page.evaluate(async () => (await window.axe.run(document, {runOnly: {type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']},
+        resultTypes: ['violations']})).violations.map(v => ({id: v.id, impact: v.impact, help: v.help, nodes: v.nodes.slice(0, 3).map(n => n.target.join(' '))})));
+      for (const v of found) problems.push(`[${size}${LIGHT ? ' light' : ''}] ${name}: ${v.id} (${v.impact}): ${v.help}: ${v.nodes.join(' | ')}`);
+    }
     if (want(name)) await page.screenshot({path: path.join(OUT, `${LIGHT ? 'light-' : ''}${size}-${name}.png`), fullPage: full});
   }
   const tap = async sel => { const l = page.locator(sel).first(); if (await l.isVisible().catch(() => false)) { await l.click(); return true; } return false; };

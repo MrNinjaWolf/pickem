@@ -1,7 +1,7 @@
 // Keeps a copy of the app on the phone so it opens without internet, or quickly on a slow connection.
 // It tries the network first, so a new version shows up as soon as it's deployed; if the network takes more than a
 // couple of seconds, the copy on the phone opens instead (and the new version is kept for next time).
-const CACHE = 'pickem-v6';
+const CACHE = 'pickem-v7';
 const WAIT = 2500;                                     // how long a slow network gets before the copy on the phone opens instead
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));

@@ -6,7 +6,7 @@
 //   FIREBASE_SERVICE_ACCOUNT  the whole JSON file from Firebase console > Project settings >
 //                             Service accounts > Generate new private key
 import crypto from 'node:crypto';
-import {DOMAIN, testOnly} from './pickem.mjs';
+import {DOMAIN, testOnly, fetchWithin, TIMEOUT} from './pickem.mjs';
 
 const E = k => (process.env[k] || '').trim();
 const AUTH = () => testOnly('PICKEM_AUTH_BASE') || 'https://identitytoolkit.googleapis.com';
@@ -29,16 +29,16 @@ async function accessToken() {
   const claim = b64url(JSON.stringify({iss: sa.client_email, scope: 'https://www.googleapis.com/auth/identitytoolkit https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/firebase.database https://www.googleapis.com/auth/userinfo.email',
     aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600}));
   const sig = crypto.createSign('RSA-SHA256').update(head + '.' + claim).sign(sa.private_key, 'base64url');
-  const r = await fetch('https://oauth2.googleapis.com/token', {method: 'POST', headers: {'content-type': 'application/x-www-form-urlencoded'},
-    body: new URLSearchParams({grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${head}.${claim}.${sig}`}).toString()});
+  const r = await fetchWithin('https://oauth2.googleapis.com/token', {method: 'POST', headers: {'content-type': 'application/x-www-form-urlencoded'},
+    body: new URLSearchParams({grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${head}.${claim}.${sig}`}).toString()}, TIMEOUT.firebase, 'Google sign-in');
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error('Google refused the service account: ' + (j.error_description || j.error || r.status));
   cached = {token: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000};
   return cached.token;
 }
 async function call(path, body) {
-  const r = await fetch(`${AUTH()}/v1/projects/${encodeURIComponent(projectId())}/${path}`, {method: 'POST',
-    headers: {'content-type': 'application/json', authorization: 'Bearer ' + await accessToken()}, body: JSON.stringify(body)});
+  const r = await fetchWithin(`${AUTH()}/v1/projects/${encodeURIComponent(projectId())}/${path}`, {method: 'POST',
+    headers: {'content-type': 'application/json', authorization: 'Bearer ' + await accessToken()}, body: JSON.stringify(body)}, TIMEOUT.firebase, 'Firebase Authentication');
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error((j.error && j.error.message) || 'HTTP ' + r.status);
   return j;
@@ -63,6 +63,20 @@ export async function setAdminMark(username, on = true) {
   await call('accounts:update', {localId: user.localId, customAttributes: JSON.stringify(attrs)});
 }
 
+/** A login's Firebase record ({localId, customAttributes, ...}), or null if there's no such login. */
+export async function lookupUser(username) {
+  const found = await call('accounts:lookup', {email: [username + DOMAIN]});
+  return (found.users || [])[0] || null;
+}
+/** Whether a login record (lookupUser) carries the administrator mark. */
+export function markedAdmin(user) {
+  try { return JSON.parse((user && user.customAttributes) || '{}').admin === true; } catch (e) { return false; }
+}
+/** Deletes a login from Firebase Authentication, so it can't sign in again. */
+export async function deleteUser(localId) {
+  await call('accounts:delete', {localId});
+}
+
 /** Creates a login (used by the Admin tab, so public sign-up can be switched off). Throws "EMAIL_EXISTS" if taken. */
 export async function createUser(username, password) {
   await call('accounts', {email: username + DOMAIN, password, emailVerified: false});
@@ -72,9 +86,9 @@ export async function createUser(username, password) {
 export function adminDb() {
   const base = E('PICKEM_DB_URL').replace(/\/+$/, ''), ns = E('PICKEM_DB_NS');
   return async (method, path, body) => {
-    const r = await fetch(`${base}${path}.json${ns ? '?ns=' + encodeURIComponent(ns) : ''}`, {method,
+    const r = await fetchWithin(`${base}${path}.json${ns ? '?ns=' + encodeURIComponent(ns) : ''}`, {method,
       headers: {authorization: 'Bearer ' + await accessToken(), ...(body === undefined ? {} : {'content-type': 'application/json'})},
-      body: body === undefined ? undefined : JSON.stringify(body)});
+      body: body === undefined ? undefined : JSON.stringify(body)}, TIMEOUT.firebase, 'The database');
     if (!r.ok) throw new Error(`database ${method} ${path}: HTTP ${r.status}`);
     return r.json();
   };

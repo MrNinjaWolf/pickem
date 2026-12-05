@@ -17,7 +17,9 @@ A web app for weekly NFL picks, plus a College Football Playoff page. Netlify pu
 - `phone-app/cfp-core.js`: the College Football Playoff bracket, also shared with the server.
 - `netlify/functions/`: the server side (emails, notifications, backups, admin tools, `/api/picks`, `/api/config`, `/api/widget`).
 - `database.rules.json`: the database's security rules. `tests/`: the tests (see Tests below).
-- `docs/redesign-plan.md`: the plan behind the current look, from seven videos on app polish.
+- `docs/architecture.md`: how the pieces fit (a diagram, the database's paths, every `/api/...` call and its answer,
+  the layers of security). `docs/decisions/`: short records of the choices behind it.
+  `docs/redesign-plan.md`: the plan behind the current look, from seven videos on app polish.
 - `widget/`: the iPhone Home Screen and Lock Screen widget (a [Scriptable](https://scriptable.app) script) and its
   setup steps; it reads `/api/widget` (`netlify/functions/widget.mjs`).
 
@@ -206,10 +208,22 @@ app is reopened.
 
 - Creating logins (Settings > Add a player) goes through the server (it needs `FIREBASE_SERVICE_ACCOUNT`).
   With that set up, switch off Firebase's public sign-up so nobody else can make accounts:
-  Authentication > Settings > User actions > untick **Enable create (sign-up)**.
-- Picks lock at kickoff, in the app and in the database rules. The scheduled job saves each game's kickoff
-  time every 15 minutes; that part only needs `PICKEM_DB_URL`, `PICKEM_API_KEY` and `PICKEM_MAILER_PASSWORD`,
-  so picks lock even before Gmail is set up.
+  Authentication > Settings > User actions > untick **Enable create (sign-up)**. Settings > Database rules checks
+  whether it's on (without creating anything) and, if it is, says so there and in **Get your league ready**.
+- Picks lock at kickoff, in the app and in the database rules, and a pick must be one of the game's two teams. The
+  scheduled job saves each game's kickoff time and teams every 15 minutes (`/kickoffs` and `/teams`); that part only
+  needs `PICKEM_DB_URL`, `PICKEM_API_KEY` and `PICKEM_MAILER_PASSWORD`, so picks lock even before Gmail is set up.
+- Everything players can write is checked by the database rules for its type and size: picks (a team, for a real
+  week and game), email addresses, notification choices, CFP brackets and phone notification subscriptions. A
+  subscription must point at one of the push services phones use (Google, Apple, Mozilla, Microsoft); the server
+  checks the same before sending, so a made-up one can't make it call another site.
+- Every call the server makes to another service (ESPN, Firebase, Gmail, a push service) gives up after a few
+  seconds. If one is down, the scheduled job does the rest of its work, records the problem (Settings > Activity)
+  and tries again 15 minutes later.
+- Speed: `index.html` asks for `app.js` and the files it imports at the same time (`modulepreload`; in a test with
+  150 ms per request they finished in 329 ms instead of 502 ms) and opens the connections to ESPN and Google early.
+  The font is cached for a year (`_headers`). Netlify compresses the files it sends (Brotli or gzip) on its own, and
+  the server's answers are small JSON.
 - **Week winner:** the most correct picks once every game of the week is final. From Week 12 of 2026 on, a tie
   goes to +/− for the week: each pick adds the points its team won by or subtracts the points it lost by, and a game
   you didn't pick counts as a loss by its margin (so skipping never helps). Still tied: they share the week. Weeks
@@ -349,7 +363,11 @@ The bracket logic is in `phone-app/cfp-core.js`, shared by the app and the email
     get no reminders, results or game notifications, and can't pick until **Bring back**. Their picks are kept, so
     past weeks keep the winners they had (and the message at the bottom has **Undo**). Stored in `settings/inactive`;
     needs the latest database rules.
-  - **Set a new password**, **Rename** (moves all their picks and brackets) and **Remove from the league**.
+  - **Set a new password**, **Rename** (moves all their picks and brackets) and **Remove from the league** (their
+    picks, CFP bracket and place on the list go in one update). When the league was their login's only one,
+    **Also delete the login** removes it from Firebase too, with their email address, phone notification
+    subscriptions, notification choices and reset links (`/api/admin-remove-login`; needs `FIREBASE_SERVICE_ACCOUNT`).
+    A login that's in another league only loses access to this one. Administrators' logins are never deleted.
 - **Pick privacy** (each database): off by default, so everyone sees all picks as soon as they're made. Turned on,
   each player's picks stay hidden from the others until that game kicks off (the Scorecard shows 🔒 for a game
   someone has picked). The database rules then refuse to send other players' picks, and the app gets them
@@ -383,15 +401,18 @@ The bracket logic is in `phone-app/cfp-core.js`, shared by the app and the email
   standings as a CSV spreadsheet. Once the Super Bowl is final, the season saves itself the next time an
   administrator opens the app, with its champion (and the CFP bracket winner when the CFP page is on); a switch in
   the box turns that off.
-- **Activity:** admin changes, password resets and manual sends from the last 6 months.
+- **Activity:** **Problems** from the last 14 days (errors on players' phones and steps of the scheduled job that
+  failed, the same one counted rather than repeated), then admin changes, password resets and manual sends from the
+  last 6 months. Problems keep nothing personal: no login, no IP address, and email addresses, long codes and player
+  names are taken out of the message (`/api/report`, `/errors`; needs the latest database rules).
 - **Sent once, even on a bad connection:** each tap of a send, **Back up now** or **Restore** carries its own key
   (`netlify/functions/lib/once.mjs`). If the answer is lost and the button is tapped again, the server sees the same
   key and returns the first answer instead of sending the emails twice or making a second copy. Keys are kept in
   `/once` for a day (the scheduled job deletes older ones). This needs the latest database rules; with older ones the
   buttons work as before, without the check.
 - **Backups:** a copy of every league is saved once a day and kept for 30 days (see Backups below).
-- The scheduled job tidies up once a day: records for weeks over 60 days old, used or expired
-  reset links, and activity older than 6 months.
+- The scheduled job tidies up once a day, in a single request: sent-email records and team records for weeks over
+  60 days old, used or expired reset links, activity older than 6 months and problems older than 14 days.
 
 ## Backups
 
@@ -409,12 +430,32 @@ be undone: picks wiped by a bug, a player removed by mistake, a test that went w
   copy of everything as it was just before is saved first, so a restore can itself be undone by restoring that copy.
   Restoring needs `FIREBASE_SERVICE_ACCOUNT` (it puts back picks for games that have kicked off, which the database
   rules would refuse).
-- **Download** saves a copy as a file (every league, with player emails, so keep it private). The copies live in the
-  same Firebase database, so if the whole Firebase project were ever lost, a downloaded file is what's left: download
-  one now and then, say at the end of each month.
+- **Download** saves a copy as a file (every league, with player emails, so keep it private).
+- **Outside Firebase:** the daily copies live in the same Firebase database, so once a week the scheduled job also
+  saves a copy in Netlify's own storage (Netlify Blobs, store `pickem-backups`; nothing to set up). The newest four
+  are kept, and none older than 30 days. Settings > Backups lists them under **Outside Firebase** with a download
+  button; a download is the database's own shape, ready to import. Downloading one now and then (say monthly) keeps a
+  third copy on your computer.
 - Copies are kept in `/backups` (only administrators can read them) with a summary of each in `/backupIndex`. The
   database rules let the mailer login add a copy but never change one, and delete a copy only once it's 30 days old;
   the newest five always stay. Backups need the latest database rules (Settings > Database rules > Install).
+
+### If the database is lost
+
+How much could be lost: a day of changes to a league (restore from the daily copy), or a week if the whole database
+is gone (the latest outside copy), less if you downloaded one since. How long it takes to be back: about 15 minutes.
+
+1. In Settings > Backups, under **Outside Firebase**, download the newest copy (or use one you downloaded).
+2. If the Firebase project itself is gone, make a new one (Realtime Database, Email/Password sign-in), add the
+   `mailer@pickem.app` login and your own, and put its database URL and Web API key (and a new service account) in
+   Netlify's environment variables; redeploy.
+3. In the Firebase console, open the Realtime Database, **⋮ > Import JSON**, and choose the file. It puts back every
+   league, who can see which, player emails, the email and CFP settings, the CFP brackets and the kickoff times
+   (so every old pick stays locked). (Import replaces
+   everything in the database, so only do this into an empty or broken one; to fix one league, use **Restore**.)
+4. Open the app, Settings > Database rules > **Install**. The scheduled job saves this week's teams again within
+   15 minutes; players turn phone notifications back on (subscriptions aren't in copies), and logins need their
+   passwords set again only if the project was new (Settings > Players > Set a new password).
 
 ## Test copy, then live
 
@@ -450,15 +491,24 @@ request and the Tests checks) makes that the rule rather than a habit.
 ## Tests
 
 - `npm test`: unit tests for the shared logic (standings, weeks, hidden picks), the CFP bracket, the reminder
-  timing and backups. Needs only Node (`npm ci` first). On GitHub, `npm audit` runs with them (high and critical problems in the
-  server's packages fail it), and Dependabot proposes package updates.
+  timing and backups, and the server functions' own checks (`tests/functions.test.mjs`: a player calling an
+  administrator's function, a forged token, another league's picks, deleting a login, error reports, and the
+  scheduled job carrying on when ESPN doesn't answer), against stand-ins for Firebase and ESPN on the machine itself.
+  Needs only Node (`npm ci` first). `npm run coverage` runs the same tests and fails if they cover less than 75% of
+  the lines (72% of branches, 70% of functions); GitHub runs it this way. On GitHub, `npm audit` runs with them (high
+  and critical problems in the server's packages fail it), and Dependabot proposes package updates.
 - `npm run shots`: screenshots of every page against a made-up league with real ESPN games (iPhone 13 size; add
   `-- --all` for iPhone SE, Pro Max and a computer, `-- --reduce` for Reduce Motion, `-- --big` for larger text,
   `-- --settings` for every Settings page, `-- --slow` for the loading placeholders, `-- --light` for the light
   theme). It also checks that no page is
-  wider than the screen, that a player named like an HTML tag stays text, that picks and settings save, and that the
-  browser console stays clean. Needs Playwright (`npm install --no-save playwright && npx playwright install chromium`);
-  the pictures go in `tests/visual/out/`.
+  wider than the screen, that a player named like an HTML tag stays text, that picks and settings save, that the
+  browser console stays clean, and runs axe-core's accessibility checks (WCAG 2.1 A and AA) on each page. Needs
+  Playwright and axe-core (`npm install --no-save playwright axe-core && npx playwright install chromium`); the
+  pictures go in `tests/visual/out/`.
+  - `-- --replay` uses ESPN's answers saved in `tests/visual/espn/` instead of ESPN, with the browser's clock set to
+    when they were saved, so every run sees the same games (team logos are plain circles). `-- --record` saves new
+    answers (run it with `--all --settings` so every page's are saved). GitHub runs `--replay --settings` in both
+    themes and keeps the pictures as a download on the run's page.
 - `npm run test:rules`: the database rules, against Firebase's database emulator (needs Java, and
   `firebase-tools`, `@firebase/rules-unit-testing` and `firebase` installed with `npm install --no-save`).
-- Both run on GitHub for every pull request and for `main` (`.github/workflows/tests.yml`).
+- All of these run on GitHub for every pull request and for `main` (`.github/workflows/tests.yml`).

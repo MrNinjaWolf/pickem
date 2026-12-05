@@ -26,7 +26,8 @@
     <li><b>Your email address, if you add one:</b> for a reminder before picks lock, your results after each week, and password reset links.</li>
     <li><b>Your choices</b> for emails and notifications, and, if you turn notifications on, the address your phone's browser gives Pick'Em for sending them.</li>
     <li><b>Records:</b> which emails were sent, and an activity log of the administrator's changes and of password reset requests.</li>
-    <li><b>Backups:</b> a copy of every league each day, kept for 30 days, so a mistake can be undone.</li>
+    <li><b>Backups:</b> a copy of every league each day, kept for 30 days, so a mistake can be undone, and one each week kept outside the database (with Netlify), so the game survives if the database is lost. Those are gone within 30 days too.</li>
+    <li><b>Problem reports:</b> when the app hits an error on your phone, it sends the error message and where in the app's code it happened, so the administrator can fix it. Nothing that identifies you is kept: not your login or your phone's address, and email addresses and names are taken out of the message. Reports are deleted after 14 days.</li>
   </ul>
 
   <h2>On your phone</h2>
@@ -42,14 +43,14 @@
   <h2>Services it uses</h2>
   <ul>
     <li><b>Google Firebase</b> keeps the database and the logins.</li>
-    <li><b>Netlify</b> hosts the site and sends the reminders. Like any website's host, its servers log visits.</li>
+    <li><b>Netlify</b> hosts the site, sends the reminders and keeps the weekly backup copies. Like any website's host, its servers log visits.</li>
     <li><b>ESPN:</b> scores, schedules and team logos come from ESPN straight to your phone, so ESPN sees those requests as it would from any website.</li>
     <li><b>Gmail</b> sends the emails.</li>
-    <li><b>Your phone's notification service</b> (Apple, Google or Mozilla) delivers notifications, if you turn them on.</li>
+    <li><b>Your phone's notification service</b> (Apple, Google, Mozilla or Microsoft) delivers notifications, if you turn them on.</li>
   </ul>
 
   <h2>Removing your information</h2>
-  <p>Ask your league's administrator. They can remove you from the league, which deletes your picks, and delete your email address. Copies in backups are gone within 30 days. To stop emails or notifications yourself, go to Settings &gt; Notifications.</p>
+  <p>Ask your league's administrator. They can remove you from the league, which deletes your picks and your bracket. If it's your only league, they can delete your login with it, which also deletes your email address, your notification choices and the addresses for your phone's notifications. Copies in backups are gone within 30 days. To stop emails or notifications yourself, go to Settings &gt; Notifications.</p>
 
   <h2>Questions</h2>
   <p>Reply to any Pick'Em email, or ask your league's administrator.</p>

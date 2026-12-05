@@ -24,6 +24,14 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<!-- Speed: app.js and the two files it imports load side by side instead of one after another, and the connections the
+     app makes first (ESPN's schedule and logos, Google's sign-in) are opened while the page is still loading. -->
+<link rel="modulepreload" href="app.js">
+<link rel="modulepreload" href="pickem-core.js">
+<link rel="modulepreload" href="fx.js">
+<link rel="preconnect" href="https://site.api.espn.com" crossorigin>
+<link rel="preconnect" href="https://a.espncdn.com">
+<link rel="preconnect" href="https://securetoken.googleapis.com" crossorigin>
 <title>Pick'Em</title>
 <link rel="stylesheet" href="app.css">
 <script src="theme.js"></script>
@@ -99,7 +107,7 @@
     <div class="barmid">
       <div class="weeknav hide" id="weeknav">
         <button id="wkprev" class="iconbtn" type="button" aria-label="Previous week"><svg class="ic"><use href="#i-chev-l"/></svg></button>
-        <button type="button" class="wkmid" id="wkmid" aria-label="Choose a week" aria-haspopup="dialog"><span id="wklabel"></span><span id="wkdates"></span></button>
+        <button type="button" class="wkmid" id="wkmid" aria-label="Choose a week" aria-haspopup="dialog"><span id="wklabel"></span> <span id="wkdates"></span></button>
         <button id="wknext" class="iconbtn" type="button" aria-label="Next week"><svg class="ic"><use href="#i-chev-r"/></svg></button>
       </div>
       <div class="bartitle hide" id="bartitle"></div>
@@ -197,12 +205,12 @@
       <div id="leader"></div>
       <div id="scnote"></div>
       <div id="scextra"></div>
-      <div class="tw sc"><table id="sctable"></table></div>
+      <div class="tw sc" role="region" aria-label="Scorecard table"><table id="sctable"></table></div>
     </section>
     <section id="stand" class="view hide" role="tabpanel" aria-labelledby="t-stand">
       <div id="sttitle" class="pagehead"></div>
       <div id="stnote"></div>
-      <div class="tw"><table id="sttable"></table></div>
+      <div class="tw" role="region" aria-label="Standings table"><table id="sttable"></table></div>
       <div id="race"></div>
       <div id="preseason"></div>
       <div id="trophies"></div>
@@ -485,6 +493,7 @@
             <p class="muted" id="rulesmsg">Checking&hellip;</p>
             <button class="btn full" id="rulesbtn" type="button">Install the latest rules</button>
           </div>
+          <div class="panel"><p class="muted" id="signupmsg" role="status"></p></div>
         </div>
         <div class="setpage hide" data-page="backups">
           <div class="panel">
@@ -493,6 +502,9 @@
           </div>
           <div class="err" id="bkmsg" role="status"></div>
           <ul class="bklist" id="bklist"></ul>
+          <h2 class="grouph">Outside Firebase</h2>
+          <p class="muted small" id="osstate">Checking&hellip;</p>
+          <ul class="bklist" id="oslist"></ul>
         </div>
         <div class="setpage pfform hide" data-page="archive" id="arbox">
           <div class="panel">
@@ -509,6 +521,9 @@
           <div class="err" id="newdbmsg" role="status"></div>
         </div>
         <div class="setpage hide" data-page="activity">
+          <h2 class="grouph">Problems</h2>
+          <ul class="alog" id="plog"></ul>
+          <h2 class="grouph">Changes</h2>
           <ul class="alog" id="alog"></ul>
         </div>
       </div>
@@ -520,7 +535,7 @@
   <div class="tabs" id="tabs" role="tablist">
     <span class="tabind" id="tabind" aria-hidden="true"></span>
     <button id="t-live" type="button" role="tab" aria-selected="false" aria-controls="live"><svg class="ic"><use href="#i-live"/></svg><span>Live</span></button>
-    <button id="t-picks" class="on" type="button" role="tab" aria-selected="true" aria-controls="picks"><svg class="ic"><use href="#i-picks"/></svg><span>Picks</span><span class="cnt hide" id="pickcnt" aria-hidden="true"></span></button>
+    <button id="t-picks" class="on" type="button" role="tab" aria-selected="true" aria-controls="picks"><svg class="ic"><use href="#i-picks"/></svg><span>Picks</span> <span class="cnt hide" id="pickcnt" aria-hidden="true"></span></button>
     <button id="t-score" type="button" role="tab" aria-selected="false" aria-controls="score"><svg class="ic"><use href="#i-score"/></svg><span>Scorecard</span></button>
     <button id="t-stand" type="button" role="tab" aria-selected="false" aria-controls="stand"><svg class="ic"><use href="#i-stand"/></svg><span>Standings</span></button>
   </div>
