@@ -239,6 +239,19 @@
         ".validate": "!newData.exists() || (newData.child('t').isNumber() && newData.child('who').isString() && newData.child('what').isString() && newData.child('what').val().length <= 300)"
       }
     },
+    "backups": {
+      ".read": "auth != null && auth.token.admin === true",
+      "$id": {
+        ".write": "(auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'mailer@pickem.app') && ((!data.exists() && newData.child('t').val() === now) || (!newData.exists() && data.child('t').val() < now - 2592000000))"
+      }
+    },
+    "backupIndex": {
+      ".read": "(auth != null && auth.token.admin === true) || (auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'mailer@pickem.app')",
+      "$id": {
+        ".write": "(auth != null && auth.token.email != null && auth.token.email.toLowerCase() === 'mailer@pickem.app') && ((!data.exists() && newData.child('t').val() === now) || (!newData.exists() && data.child('t').val() < now - 2592000000))",
+        ".validate": "!newData.exists() || (newData.child('t').isNumber() && newData.child('by').isString() && newData.child('size').isNumber())"
+      }
+    },
     "cfp": {
       "$season": {
         "lock": {

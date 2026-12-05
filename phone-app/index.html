@@ -71,6 +71,8 @@
   <symbol id="i-card" viewBox="0 0 24 24"><rect x="5" y="3.5" width="14" height="17" rx="3"/><path d="M9 9h6M9 13h6"/></symbol>
   <symbol id="i-rows" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="6.5" rx="2"/><rect x="3.5" y="13.5" width="17" height="6.5" rx="2"/></symbol>
   <symbol id="i-ball" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="5.4" transform="rotate(-45 12 12)"/><path d="m9.3 14.7 5.4-5.4M9.7 12.3l2 2M11 11l2 2M12.3 9.7l2 2"/></symbol>
+  <symbol id="i-restore" viewBox="0 0 24 24"><path d="M4.6 13.5A7.5 7.5 0 1 0 6.7 6.7L4 9.4"/><path d="M4 4.5v4.9h4.9M12 8.2V12l2.7 1.7"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14"/></symbol>
   <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
 </svg>
 
@@ -80,6 +82,7 @@
 </div>
 
 <header class="top">
+  <div id="testbar" class="testbar hide" role="note"></div>
   <div class="bar">
     <div class="brandside">
       <button type="button" class="brand" id="brandbtn" aria-label="Pick'Em: this week's picks">
@@ -240,6 +243,7 @@
             <h2 class="grouph">Maintenance</h2>
             <div class="group">
               <button type="button" class="setrow" data-open="rules"><svg class="ic"><use href="#i-shield"/></svg><span>Database rules</span><small data-val="rules"></small><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
+              <button type="button" class="setrow" data-open="backups"><svg class="ic"><use href="#i-restore"/></svg><span>Backups</span><small data-val="backups"></small><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
               <button type="button" class="setrow" data-open="archive"><svg class="ic"><use href="#i-archive"/></svg><span>Season archive</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
               <button type="button" class="setrow" data-open="leagues"><svg class="ic"><use href="#i-layers"/></svg><span>Leagues</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
               <button type="button" class="setrow" data-open="activity"><svg class="ic"><use href="#i-list"/></svg><span>Activity</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
@@ -460,6 +464,14 @@
             <p class="muted" id="rulesmsg">Checking&hellip;</p>
             <button class="btn full" id="rulesbtn" type="button">Install the latest rules</button>
           </div>
+        </div>
+        <div class="setpage hide" data-page="backups">
+          <div class="panel">
+            <p class="muted" id="bkstate">Checking&hellip;</p>
+            <button class="btn full alt" id="bknow" type="button">Back up now</button>
+          </div>
+          <div class="err" id="bkmsg" role="status"></div>
+          <ul class="bklist" id="bklist"></ul>
         </div>
         <div class="setpage pfform hide" data-page="archive" id="arbox">
           <div class="panel">

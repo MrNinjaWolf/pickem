@@ -200,7 +200,7 @@ for (const [size, device] of SIZES) {
   expect(saved(/^PUT \/settings\/notify$/), 'Emails & notifications: a change did not save itself');
   await tap('[data-setback]'); await page.waitForTimeout(400);
   await tap('[data-open=ranking]'); await check('10-admin-ranking');
-  if (SETTINGS) for (const pg of ['add', 'emails', 'privacy', 'names', 'competition', 'celebrations', 'cfp', 'rules', 'archive', 'leagues', 'activity', 'notify', 'account']) {
+  if (SETTINGS) for (const pg of ['add', 'emails', 'privacy', 'names', 'competition', 'celebrations', 'cfp', 'rules', 'backups', 'archive', 'leagues', 'activity', 'notify', 'account']) {
     await tap('[data-setback]'); await page.waitForTimeout(300);
     await tap(`[data-open=${pg}]`); await check(`14-set-${pg}`, {full: true});
   }
