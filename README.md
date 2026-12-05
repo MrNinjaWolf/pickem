@@ -385,9 +385,10 @@ The bracket logic is in `phone-app/cfp-core.js`, shared by the app and the email
   the box turns that off.
 - **Activity:** admin changes, password resets and manual sends from the last 6 months.
 - **Sent once, even on a bad connection:** each tap of a send, **Back up now** or **Restore** carries its own key
-  (`netlify/functions/lib/once.mjs`). If the answer is lost and the app tries again, the server sees the same key
-  and returns the first answer instead of sending the emails twice or making a second copy. Keys are kept in `/once`
-  for a day (the scheduled job deletes older ones); they need the latest database rules.
+  (`netlify/functions/lib/once.mjs`). If the answer is lost and the button is tapped again, the server sees the same
+  key and returns the first answer instead of sending the emails twice or making a second copy. Keys are kept in
+  `/once` for a day (the scheduled job deletes older ones). This needs the latest database rules; with older ones the
+  buttons work as before, without the check.
 - **Backups:** a copy of every league is saved once a day and kept for 30 days (see Backups below).
 - The scheduled job tidies up once a day: records for weeks over 60 days old, used or expired
   reset links, and activity older than 6 months.
