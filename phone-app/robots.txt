@@ -1,0 +1,4 @@
+# Pick'Em is a private game behind a login: only the login page, privacy and terms are public.
+User-agent: *
+Disallow: /api/
+Sitemap: https://dak-nfl.netlify.app/sitemap.xml

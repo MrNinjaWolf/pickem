@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import {initializeTestEnvironment, assertSucceeds, assertFails} from '@firebase/rules-unit-testing';
 import {dailyBackup, expired} from '../../netlify/functions/lib/backup.mjs';
+import {once} from '../../netlify/functions/lib/once.mjs';
 
 const [host, port] = (process.env.FIREBASE_DATABASE_EMULATOR_HOST || '127.0.0.1:9000').split(':');
 const past = Date.now() - 3600e3, future = Date.now() + 86400e3, W = '2026-2-12';
@@ -222,4 +223,39 @@ test('the scheduled job can read everything a backup holds, as the mailer', asyn
   assert.deepEqual(copy.data.cfp[2026].brackets.family.Sam.p, {r1: '108'});
   assert.equal((await read(as.admin, 'backupIndex/' + made.id)).val().leagues.family.players, Object.keys(copy.data.leagues.family.profiles).length);
   assert.deepEqual(expired((await read(as.mailer, 'backupIndex')).val(), Date.now()), []);
+});
+
+test('idempotency keys: the mailer adds a key once and finishes it; only a failed or day-old key can go', async () => {
+  const k = 'once/k-0123456789abcdef', stamp = {'.sv': 'timestamp'};
+  await assertSucceeds(write(as.mailer, k, {t: stamp, state: 'running'}));
+  await assertFails(write(as.mailer, k, {t: stamp, state: 'running'}));             // a second copy of the request can't start
+  await assertSucceeds(as.mailer.ref(k).update({state: 'done', result: {emails: 2}}));
+  await assertFails(as.mailer.ref(k).update({state: 'running'}));                   // done stays done
+  await assertFails(as.mailer.ref(k).remove());                                      // and stays for a day
+  await assertFails(write(as.mailer, 'once/k-1111111111111111', {t: 5, state: 'running'}));      // the time is the database's
+  await assertFails(write(as.mailer, 'once/short', {t: stamp, state: 'running'}));
+  await assertFails(write(as.admin, 'once/k-2222222222222222', {t: stamp, state: 'running'}));   // only the server
+  await assertFails(write(as.alex, 'once/k-2222222222222222', {t: stamp, state: 'running'}));
+  await assertFails(read(as.alex, 'once')); await assertFails(read(as.admin, 'once'));
+  await assertSucceeds(read(as.mailer, 'once'));
+  await assertSucceeds(write(as.mailer, 'once/k-3333333333333333', {t: stamp, state: 'running'}));
+  await assertSucceeds(as.mailer.ref('once/k-3333333333333333').remove());          // it failed: free the key
+  await env.withSecurityRulesDisabled(ctx => ctx.database().ref('once/k-4444444444444444').set({t: Date.now() - 2 * 86400e3, state: 'done'}));
+  await assertSucceeds(as.mailer.ref('once/k-4444444444444444').remove());
+});
+
+test('once() through the real rules: the same key twice does the work once', async () => {
+  const q = async (method, path, body) => {                       // lib/pickem.mjs database(), through the SDK
+    const ref = as.mailer.ref(path.replace(/^\//, ''));
+    try {
+      if (method === 'GET') return (await ref.get()).val();
+      if (method === 'PATCH') return await ref.update(body);
+      return await (method === 'DELETE' ? ref.remove() : ref.set(body));
+    } catch (e) { throw /PERMISSION_DENIED/i.test(e.message) ? new Error(`database ${method} ${path}: HTTP 401`) : e; }
+  };
+  let runs = 0;
+  const send = async () => { runs++; return {emails: 4, phones: 1}; };
+  assert.deepEqual(await once(q, 'k-real-rules-000001', send), {emails: 4, phones: 1});
+  assert.deepEqual(await once(q, 'k-real-rules-000001', send), {emails: 4, phones: 1, repeat: true});
+  assert.equal(runs, 1);
 });

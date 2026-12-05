@@ -17,6 +17,7 @@
 <meta property="og:image" content="https://dak-nfl.netlify.app/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Pick'Em: weekly NFL picks, the live Scorecard and the season standings">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="icon-180.png" type="image/png" sizes="180x180">
@@ -25,6 +26,7 @@
 <link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
 <title>Pick'Em</title>
 <link rel="stylesheet" href="app.css">
+<script src="theme.js"></script>
 </head>
 <body>
 <!-- Icons: one set, drawn on a 24px grid, stroked in the text color (stroke width follows the text beside it) -->
@@ -36,6 +38,8 @@
   <symbol id="i-top" viewBox="0 0 24 24"><path d="M10.5 6.5h10M10.5 12h10M10.5 17.5h10M4.2 5.3 5.6 4.5v4.2M3.9 11.4c.3-.7 2.5-.9 2.5.4 0 1-2.5 1.5-2.5 2.6h2.7M4 16.3c.4-.6 2.4-.7 2.4.4 0 .7-.7.9-1.2.9.6 0 1.4.2 1.4 1 0 1.2-2.2 1.1-2.7.4"/></symbol>
   <symbol id="i-bracket" viewBox="0 0 24 24"><path d="M3 4.5h5v6H3M3 13.5h5v6H3M8 7.5h3v9H8M11 12h4M15 8.5h6v7h-6z"/></symbol>
   <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.5 2.5 0 0 1 4.8 1c0 1.7-2.4 2-2.4 3.7"/><path d="M12 17.3v.1"/></symbol>
+  <symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.4 15.4 4.6 4.6"/></symbol>
   <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.7v.1"/></symbol>
   <symbol id="i-chev-l" viewBox="0 0 24 24"><path d="m14.5 5.5-6.5 6.5 6.5 6.5"/></symbol>
   <symbol id="i-chev-r" viewBox="0 0 24 24"><path d="m9.5 5.5 6.5 6.5-6.5 6.5"/></symbol>
@@ -81,6 +85,7 @@
   <span class="word">Pick'Em</span>
 </div>
 
+<button type="button" class="skip" id="skip">Skip to content</button>
 <header class="top">
   <div id="testbar" class="testbar hide" role="note"></div>
   <div class="bar">
@@ -100,6 +105,7 @@
       <div class="bartitle hide" id="bartitle"></div>
     </div>
     <div class="hr hide" id="hdrright">
+      <button id="srchbtn" class="iconbtn srchbtn" type="button" aria-label="Search" aria-keyshortcuts="/ Control+K Meta+K"><svg class="ic"><use href="#i-search"/></svg></button>
       <button id="acctbtn" class="me" type="button" aria-label="Settings and your profile"><span class="av" id="meav"></span><span class="sr" id="mename"></span></button>
     </div>
   </div>
@@ -122,14 +128,15 @@
       <div class="err" id="fgmsg" role="status"></div>
     </div>
   </div>
+  <p class="legal"><a href="privacy.html">Privacy</a> · <a href="terms.html">Terms</a></p>
 </section>
 
 <section id="resetpw" class="login hide">
   <div class="cardbox pfform">
     <h1>New password</h1>
     <p>At least 6 characters.</p>
-    <label for="rpnew">New password</label><input id="rpnew" type="password" autocomplete="new-password">
-    <label for="rpnew2">New password again</label><input id="rpnew2" type="password" autocomplete="new-password">
+    <label for="rpnew">New password</label><div class="pwwrap"><input id="rpnew" type="password" autocomplete="new-password"><button type="button" class="pwshow" data-show="rpnew" aria-label="Show password" aria-pressed="false">Show</button></div>
+    <label for="rpnew2">New password again</label><div class="pwwrap"><input id="rpnew2" type="password" autocomplete="new-password"><button type="button" class="pwshow" data-show="rpnew2" aria-label="Show password" aria-pressed="false">Show</button></div>
     <div class="err" id="rpmsg" role="alert"></div>
     <button class="btn" id="rpbtn" type="button">Save new password</button>
   </div>
@@ -163,7 +170,8 @@
 <div id="app" class="hide">
   <div id="ptr" class="ptr" aria-hidden="true"><svg class="pball ic"><use href="#i-ball"/></svg><span id="ptrtxt">Pull down to refresh</span></div>
   <div id="netbar" class="netbar hide" role="status"></div>
-  <main>
+  <div id="errbar" class="netbar hide" role="alert"><span>Something went wrong on this screen. Reloading usually fixes it, and your picks are saved.</span><button type="button" class="linkbtn" id="errreload">Reload</button></div>
+  <main id="content" tabindex="-1">
     <div id="wkbanner" class="wkbanner hide"></div>
     <section id="picks" class="view" role="tabpanel" aria-labelledby="t-picks">
       <div id="wincard" class="hide"></div>
@@ -212,9 +220,11 @@
       <div class="settings">
         <div id="setindex">
           <div class="profhead"><span class="av big" id="pfav"></span><div><div class="pfname" id="pfname"></div><div class="muted" id="pfuser"></div></div></div>
+          <button type="button" class="searchrow" id="setsearch" aria-keyshortcuts="/"><svg class="ic"><use href="#i-search"/></svg><span>Search</span><kbd>/</kbd></button>
           <div class="group">
             <button type="button" class="setrow" data-open="account"><svg class="ic"><use href="#i-user"/></svg><span>Account</span><small data-val="account"></small><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
             <button type="button" class="setrow" data-open="notify"><svg class="ic"><use href="#i-bell"/></svg><span>Notifications</span><small data-val="notify"></small><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
+            <button type="button" class="setrow" data-open="appearance"><svg class="ic"><use href="#i-theme"/></svg><span>Appearance</span><small data-val="appearance"></small><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
             <button type="button" class="setrow hide" data-open="league" id="row-league"><svg class="ic"><use href="#i-layers"/></svg><span>League</span><small data-val="league"></small><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
             <button type="button" class="setrow hide" data-open="layout" id="row-layout"><svg class="ic"><use href="#i-duo"/></svg><span>Layout</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
             <button type="button" class="setrow" id="helpbtn"><svg class="ic"><use href="#i-help"/></svg><span>How it works</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>
@@ -252,6 +262,7 @@
           <div class="group">
             <button type="button" class="setrow danger" id="acctlogout"><svg class="ic"><use href="#i-logout"/></svg><span>Log out</span></button>
           </div>
+          <p class="legal"><a href="privacy.html">Privacy</a> · <a href="terms.html">Terms</a></p>
         </div>
 
         <div class="setpage pfform hide" data-page="account">
@@ -260,15 +271,15 @@
             <input id="pfemail" type="email" inputmode="email" autocomplete="email" autocapitalize="off" autocorrect="off" spellcheck="false">
             <div id="pfemailpwrow" class="hide">
               <label for="pfemailpw">To change your email, enter your password</label>
-              <div class="addrow"><input id="pfemailpw" type="password" autocomplete="current-password"><button class="btn" id="pfemailbtn" type="button">Save</button></div>
+              <div class="addrow"><div class="pwwrap grow"><input id="pfemailpw" type="password" autocomplete="current-password"><button type="button" class="pwshow" data-show="pfemailpw" aria-label="Show password" aria-pressed="false">Show</button></div><button class="btn" id="pfemailbtn" type="button">Save</button></div>
             </div>
             <div class="err" id="pfemailmsg" role="status"></div>
           </div>
           <h2 class="grouph">Change password</h2>
           <div class="panel">
-            <label for="pfcur">Current password</label><input id="pfcur" type="password" autocomplete="current-password">
-            <label for="pfnew">New password (at least 6 characters)</label><input id="pfnew" type="password" autocomplete="new-password">
-            <label for="pfnew2">New password again</label><input id="pfnew2" type="password" autocomplete="new-password">
+            <label for="pfcur">Current password</label><div class="pwwrap"><input id="pfcur" type="password" autocomplete="current-password"><button type="button" class="pwshow" data-show="pfcur" aria-label="Show password" aria-pressed="false">Show</button></div>
+            <label for="pfnew">New password (at least 6 characters)</label><div class="pwwrap"><input id="pfnew" type="password" autocomplete="new-password"><button type="button" class="pwshow" data-show="pfnew" aria-label="Show password" aria-pressed="false">Show</button></div>
+            <label for="pfnew2">New password again</label><div class="pwwrap"><input id="pfnew2" type="password" autocomplete="new-password"><button type="button" class="pwshow" data-show="pfnew2" aria-label="Show password" aria-pressed="false">Show</button></div>
             <button class="btn full" id="pfpassbtn" type="button">Change password</button>
             <div class="err" id="pfpassmsg" role="status"></div>
           </div>
@@ -299,6 +310,16 @@
         </div>
         <div class="setpage pfform hide" data-page="league" id="pfdbbox">
           <div class="panel"><label for="dbsel">Show this league</label><select id="dbsel"></select></div>
+        </div>
+        <div class="setpage hide" data-page="appearance">
+          <div class="panel">
+            <fieldset class="themes" id="themes">
+              <legend>Colors on this phone</legend>
+              <label class="themeopt"><input type="radio" name="theme" value="dark"><span class="tswatch dark" aria-hidden="true"><i></i><i></i></span><span>Dark</span></label>
+              <label class="themeopt"><input type="radio" name="theme" value="light"><span class="tswatch light" aria-hidden="true"><i></i><i></i></span><span>Light</span></label>
+              <label class="themeopt"><input type="radio" name="theme" value="auto"><span class="tswatch auto" aria-hidden="true"><i></i><i></i></span><span>Match phone</span></label>
+            </fieldset>
+          </div>
         </div>
         <div class="setpage pfform hide" data-page="layout" id="pflayout">
           <div class="panel">
@@ -524,6 +545,14 @@
     <div id="sheetbody"></div>
   </div>
 </div>
+<!-- Asking before something that can't be taken back: the app's own dialog, not the browser's -->
+<dialog id="ask" class="ask" aria-labelledby="asktitle" aria-describedby="asktext">
+  <h2 id="asktitle"></h2>
+  <p id="asktext"></p>
+  <div class="askfield hide" id="askfield"><label for="askin" id="askinlbl"></label><input id="askin" type="text" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done"><div class="err" id="askerr" role="status"></div></div>
+  <label class="askcheck hide" id="askcheck"><input type="checkbox" id="askbox"><span id="askchecktxt"></span></label>
+  <div class="askbtns"><button type="button" class="btn alt" id="askno" autofocus>Cancel</button><button type="button" class="btn" id="askyes"></button></div>
+</dialog>
 
 <script type="module" src="app.js"></script>
 </body>

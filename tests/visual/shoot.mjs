@@ -8,6 +8,7 @@
 //       npm run shots -- --reduce  (with Reduce Motion)    npm run shots -- --only picks,admin
 //       npm run shots -- --settings (every Settings page)  npm run shots -- --slow    (ESPN answers slowly: the placeholders)
 //       npm run shots -- --big     (larger text, like iPhone's Larger Text setting)
+//       npm run shots -- --light   (Settings > Appearance > Light; the pictures are named light-...)
 // The pictures go in tests/visual/out/ (not saved in git).
 import {createRequire} from 'node:module';
 import http from 'node:http';
@@ -20,7 +21,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP = path.join(HERE, '../../phone-app');
 const OUT = path.join(HERE, 'out');
 const args = process.argv.slice(2);
-const ALL = args.includes('--all'), REDUCE = args.includes('--reduce'), SETTINGS = args.includes('--settings'), SLOW = args.includes('--slow'), BIG = args.includes('--big');
+const ALL = args.includes('--all'), REDUCE = args.includes('--reduce'), SETTINGS = args.includes('--settings'), SLOW = args.includes('--slow'), BIG = args.includes('--big'), LIGHT = args.includes('--light');
 const ONLY = (args[args.indexOf('--only') + 1] || '').split(',').filter(x => args.includes('--only') && x);
 const SIZES = ALL ? [['se', devices['iPhone SE']], ['13', devices['iPhone 13']], ['max', devices['iPhone 15 Pro Max'] || devices['iPhone 14 Pro Max']],
   ['wide', {...devices['Desktop Chrome'], viewport: {width: 1280, height: 800}}]] : [['13', devices['iPhone 13']]];
@@ -110,6 +111,7 @@ fs.mkdirSync(OUT, {recursive: true});
 const browser = await chromium.launch();
 for (const [size, device] of SIZES) {
   const ctx = await browser.newContext({...device, deviceScaleFactor: 1, timezoneId: 'America/Chicago', reducedMotion: REDUCE ? 'reduce' : 'no-preference'});
+  if (LIGHT) await ctx.addInitScript(() => { if (!localStorage.getItem('nflpickem.theme')) localStorage.setItem('nflpickem.theme', '"light"'); });
   if (BIG) await ctx.addInitScript(() => document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.fontSize = '137.5%'; }));
   const page = await ctx.newPage();
   page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|ERR_FAILED|EventSource/.test(m.text())) problems.push(`[${size}] console: ${m.text()}`); });
@@ -124,7 +126,7 @@ for (const [size, device] of SIZES) {
     // a page wider than the screen scrolls sideways, or (on a phone) makes the browser zoom out to fit it
     if (r.w > r.cw || r.vw > r.cw + 1) problems.push(`[${size}] ${name}: the page is wider than the screen (${Math.max(r.w, r.vw)}px in ${r.cw}px)`);
     if (r.xss) problems.push(`[${size}] ${name}: a player's name was read as HTML`);
-    if (want(name)) await page.screenshot({path: path.join(OUT, `${size}-${name}.png`), fullPage: full});
+    if (want(name)) await page.screenshot({path: path.join(OUT, `${LIGHT ? 'light-' : ''}${size}-${name}.png`), fullPage: full});
   }
   const tap = async sel => { const l = page.locator(sel).first(); if (await l.isVisible().catch(() => false)) { await l.click(); return true; } return false; };
   const expect = (ok, what) => { if (!ok) problems.push(`[${size}] ${what}`); };
@@ -137,8 +139,8 @@ for (const [size, device] of SIZES) {
   await page.waitForSelector('#app:not(.hide)', {timeout: 20000});
   if (SLOW) {                                                 // the placeholders, while ESPN is slow
     await page.evaluate(() => localStorage.setItem('nflpickem.seen.howto.dakota', '1'));
-    await page.waitForTimeout(400); await page.screenshot({path: path.join(OUT, `${size}-slow-picks.png`)});
-    await page.click('#t-live'); await page.waitForTimeout(400); await page.screenshot({path: path.join(OUT, `${size}-slow-live.png`)});
+    await page.waitForTimeout(400); await page.screenshot({path: path.join(OUT, `${LIGHT ? 'light-' : ''}${size}-slow-picks.png`)});
+    await page.click('#t-live'); await page.waitForTimeout(400); await page.screenshot({path: path.join(OUT, `${LIGHT ? 'light-' : ''}${size}-slow-live.png`)});
     await ctx.close(); continue;
   }
   await page.waitForTimeout(3500);
@@ -200,7 +202,7 @@ for (const [size, device] of SIZES) {
   expect(saved(/^PUT \/settings\/notify$/), 'Emails & notifications: a change did not save itself');
   await tap('[data-setback]'); await page.waitForTimeout(400);
   await tap('[data-open=ranking]'); await check('10-admin-ranking');
-  if (SETTINGS) for (const pg of ['add', 'emails', 'privacy', 'names', 'competition', 'celebrations', 'cfp', 'rules', 'backups', 'archive', 'leagues', 'activity', 'notify', 'account']) {
+  if (SETTINGS) for (const pg of ['add', 'emails', 'privacy', 'names', 'competition', 'celebrations', 'cfp', 'rules', 'backups', 'archive', 'leagues', 'activity', 'notify', 'account', 'appearance']) {
     await tap('[data-setback]'); await page.waitForTimeout(300);
     await tap(`[data-open=${pg}]`); await check(`14-set-${pg}`, {full: true});
   }
