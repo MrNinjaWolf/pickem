@@ -279,7 +279,9 @@ test('the scheduled job can read everything a backup holds, as the mailer', asyn
     if (method === 'GET') return (await ref.get()).val();
     return method === 'DELETE' ? ref.remove() : ref.set(body);
   };
-  const t = Date.parse('2026-12-06T09:05:00Z');
+  // a day after the copy the test above saved. That one has the database's real time, so a fixed date here stopped
+  // working once it was in the past (the job saw a copy newer than "now" and rightly made none).
+  const t = Date.now() + 86400e3;
   const made = await dailyBackup(q(as.mailer), {seasons: [2025, 2026], now: t, force: true});
   assert.ok(made, 'a copy was made');
   const copy = (await read(as.admin, 'backups/' + made.id)).val();
