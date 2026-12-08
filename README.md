@@ -128,7 +128,7 @@ sees (useful if a future model needs the numbers adjusted in `duoScreen()` in `p
   **?** lists them all. Buttons with a shortcut show it when the pointer rests on them.
 - **Asking first:** anything hard to take back (removing a player or a team-names profile, a new password, a send to
   everyone, restoring a backup, logging out with picks still waiting to send) asks in the app's own dialog, with the
-  risky button in red.
+  risky button in red. A tap on the dimmed page around it (or Escape) is the same as Cancel; a tap inside it never is.
   **Clear my picks for this week** doesn't ask: it clears at once and the message at the bottom has **Undo**.
 - **Back and closing:** sheets follow your finger and can be flicked down to close; Android's back gesture (and the
   browser's Back) closes the open sheet or dialog first, then steps back through Settings pages and tabs to Picks,

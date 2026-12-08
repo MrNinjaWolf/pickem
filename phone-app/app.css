@@ -337,8 +337,12 @@ button.mid .st::after{content:"";display:block;width:16px;height:2px;margin:5px 
 .wzhead.wznav>div span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .wzhead.wznav b{font-family:var(--display);font-size:var(--t17)}
 .wzhead.wznav .iconbtn{flex:none;width:44px;height:44px;background:var(--s1)}
-.wzbar{height:4px;border-radius:2px;background:var(--s2);overflow:hidden;margin:0 var(--sp1) var(--sp3)}
-.wzbar span{display:block;height:100%;background:var(--you);border-radius:2px;transition:width .6s var(--spring)}
+/* how far through: a native <progress>, drawn as a thin line (its fill is styled separately for each browser engine) */
+.wzbar{display:block;width:auto;height:4px;margin:0 var(--sp1) var(--sp3);border:0;border-radius:2px;background:var(--s2);overflow:clip;
+  appearance:none;-webkit-appearance:none;color:var(--you)}
+.wzbar::-webkit-progress-bar{background:transparent}
+.wzbar::-webkit-progress-value{background:var(--you);border-radius:2px;transition:inline-size .6s var(--spring)}
+.wzbar::-moz-progress-bar{background:var(--you);border-radius:2px}
 .wzcount,.wzhint{margin:-4px 2px var(--sp3);text-align:center;font-size:var(--t13);color:var(--text2)}
 .wzhint b{color:var(--text)}
 .wztip{display:flex;align-items:center;gap:var(--sp2);margin:-4px 0 var(--sp3);padding:8px 8px 8px 12px;border-radius:var(--r-md);background:var(--s1);font-size:var(--t13);color:var(--text2)}
@@ -1063,6 +1067,9 @@ kbd{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 
   background:var(--s1);color:var(--text);box-shadow:0 24px 60px oklch(0 0 0/.45)}
 .ask[open]{animation:dlgIn .3s var(--spring)}
 .ask::backdrop{background:oklch(0 0 0/.55);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);animation:fade .2s var(--ease)}
+/* a swipe over the question, or the dimmed page around it, doesn't scroll the page underneath (where browsers do this) */
+.ask:modal{overscroll-behavior:contain}
+.ask::backdrop{overflow:hidden;overscroll-behavior:contain}
 .ask h2{font-size:var(--t20);font-weight:800;line-height:1.25;margin:0 0 var(--sp2)}
 .ask p{margin:0;color:var(--text2);font-size:var(--t15);line-height:1.45}
 .askfield{margin-top:var(--sp4)}
@@ -1244,6 +1251,7 @@ td.pk.bad.land .in{animation:landBad .5s var(--ease)}
 /* Reduce Motion: nothing slides, springs or keeps pulsing; things fade instead */
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}
+  .wzbar::-webkit-progress-value{transition-duration:.01ms!important}
   :where(button,.btn,.setrow,.lcard,.drow,.nopt,.rkopt,summary,.sw):active:not(:disabled){transform:none}
   @keyframes rise{from{opacity:0}to{opacity:1}}
   @keyframes viewIn{from{opacity:0}to{opacity:1}}

@@ -4,6 +4,9 @@ import {ESPN_NFL, periodsFrom, periodOrder as order, weekOrder, isPreKey as isPr
   namesProfile, NFL_DIVISIONS, weekAwards, lonePicks, weekRace, hotCold, winStreaks, champions, extraOn, inactiveIn, EXTRAS} from './pickem-core.js';
 import {reduced, replay, confetti, flip, haptic, rollAll, rollTo, swapIn} from './fx.js';
 const $ = s => document.querySelector(s);
+/** The Enter key, but not the Enter that picks a word on a Japanese, Chinese or Korean keyboard (Safari reports that
+ *  one as keyCode 229 instead of isComposing): it finishes the word, it doesn't send what's typed so far. */
+const enterKey = e => e.key === 'Enter' && !e.isComposing && e.keyCode !== 229;
 const ESPN = ESPN_NFL + '/scoreboard';
 const DOMAIN = '@pickem.app';
 const PERIODS = [];
@@ -229,10 +232,21 @@ addEventListener('scroll', () => { const on = scrollY > 2; if (on !== document.d
 document.addEventListener('load', e => { if (e.target.tagName === 'IMG') e.target.classList.add('ld'); }, true);
 $('#askyes').onclick = () => ask.done(true);
 $('#askno').onclick = () => ask.done(false);
-$('#askin').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); ask.done(true); } });
+$('#askin').addEventListener('keydown', e => { if (enterKey(e)) { e.preventDefault(); ask.done(true); } });
 $('#askin').addEventListener('input', () => { $('#askerr').textContent = ''; });
-$('#ask').addEventListener('cancel', e => { e.preventDefault(); ask.done(false); });              // Escape
-$('#ask').addEventListener('click', e => { if (e.target === $('#ask')) ask.done(false); });        // the dimmed page around it
+$('#ask').addEventListener('cancel', e => { e.preventDefault(); ask.done(false); });              // Escape, Back, or a tap outside
+// A tap on the dimmed page around it cancels. closedby="any" (index.html) does that where the browser has it; elsewhere
+// (Safari) it's done here: a tap that starts and ends outside the box. Not just "the tap landed on the dialog": a tap
+// on the dialog's own padding lands on the dialog too, so that used to cancel as well.
+if (!('closedBy' in HTMLDialogElement.prototype)) {
+  const d = $('#ask'), outside = e => {
+    const r = d.getBoundingClientRect();
+    return e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
+  };
+  let pressedOutside = false;
+  d.addEventListener('pointerdown', e => { pressedOutside = outside(e); });
+  d.addEventListener('click', e => { if (pressedOutside && outside(e)) ask.done(false); pressedOutside = false; });
+}
 /** A game's team by abbreviation, for toasts and celebrations. */
 const teamIn = (gid, abbr) => { const g = games.find(x => x.id === gid); return g ? (g.away.abbr === abbr ? g.away : g.home.abbr === abbr ? g.home : null) : null; };
 // Connection problems show as a banner (everything else updates by itself, so there's no status line).
@@ -1161,10 +1175,10 @@ async function loadOffsite() {
 const kb = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 function renderOffsite() {
   const st = $('#osstate'), box = $('#oslist');
-  if (!offsite) { st.textContent = 'Checking…'; box.innerHTML = ''; return; }
+  if (!offsite) { st.textContent = 'Checking…'; box.replaceChildren(); return; }
   if (offsite.error || !offsite.ready) {
     st.textContent = offsite.error || 'Once a week a copy is also saved outside Firebase, in Netlify. That starts once the app is published on Netlify.';
-    box.innerHTML = ''; return;
+    box.replaceChildren(); return;
   }
   const list = offsite.copies || [];
   st.textContent = `Once a week a copy is also saved outside Firebase, in Netlify, in case the database itself is lost. The newest ${offsite.keep || 4} are kept.` +
@@ -1202,7 +1216,7 @@ function renderBackups() {
   if (backups === 'rules' || backups === 'offline' || backups === null) {
     st.textContent = backups === 'rules' ? 'Install the latest database rules (Settings > Database rules) to turn on backups.'
       : backups === 'offline' ? "Can't check the backups right now." : 'Checking…';
-    box.innerHTML = ''; return;
+    box.replaceChildren(); return;
   }
   st.textContent = 'A copy of every league is saved once a day and kept for 30 days.' + (list.length ? '' : ' The first one is saved within a day, or tap Back up now.');
   box.innerHTML = list.map(([id, e]) => {
@@ -1294,7 +1308,7 @@ async function savePickPrivacy() {
     if (on) await api('/api/picks', {idToken: await idToken(), league: lg});
     const next = {...lgSettings, hidePicks: on};
     try { await dbCall('PUT', dbBase() + '/settings', next); }
-    catch (e) { throw new Error(e.status >= 400 && e.status < 500 ? 'The database refused the change. Install the latest database rules (Settings > Database rules), then try again.' : friendly(e)); }
+    catch (e) { throw new Error(e.status >= 400 && e.status < 500 ? 'The database refused the change. Install the latest database rules (Settings > Database rules), then try again.' : friendly(e), {cause: e}); }
     lgSettings = next; setlsl(lg, 'settings', next);
     m.classList.add('ok'); m.textContent = on ? "Saved. Picks stay hidden until each game kicks off." : 'Saved. Everyone can see all picks again.';
     adminLog(`${on ? 'Hid' : 'Showed'} picks before kickoff in ${lg}`);
@@ -1349,7 +1363,7 @@ async function saveFx(box) {
   m.classList.remove('ok'); m.textContent = 'Saving\u2026'; box.disabled = true;
   try {
     try { await dbCall('PUT', dbBase() + '/settings/fx', next); }
-    catch (e) { throw new Error(e.status >= 400 && e.status < 500 ? 'The database refused the change. Install the latest database rules (Settings > Database rules), then try again.' : friendly(e)); }
+    catch (e) { throw new Error(e.status >= 400 && e.status < 500 ? 'The database refused the change. Install the latest database rules (Settings > Database rules), then try again.' : friendly(e), {cause: e}); }
     if (lg === league) { lgSettings = {...lgSettings, fx: next}; setlsl(lg, 'settings', lgSettings); }
     m.classList.add('ok'); m.textContent = 'Saved.';
     adminLog(`${box.checked ? 'Turned on' : 'Turned off'} the "${box.dataset.fx}" celebration in ${lg}`);
@@ -1370,7 +1384,7 @@ async function saveCx(box) {
   m.classList.remove('ok'); m.textContent = 'Saving\u2026'; box.disabled = true;
   try {
     try { await dbCall('PUT', dbBase() + '/settings/extras', next); }
-    catch (e) { throw new Error(e.status >= 400 && e.status < 500 ? 'The database refused the change. Install the latest database rules (Settings > Database rules), then try again.' : friendly(e)); }
+    catch (e) { throw new Error(e.status >= 400 && e.status < 500 ? 'The database refused the change. Install the latest database rules (Settings > Database rules), then try again.' : friendly(e), {cause: e}); }
     if (lg === league) { lgSettings = {...lgSettings, extras: next}; setlsl(lg, 'settings', lgSettings); render(); }
     m.classList.add('ok'); m.textContent = 'Saved.';
     adminLog(`${box.checked ? 'Turned on' : 'Turned off'} ${CX_SAY[box.dataset.cx] || box.dataset.cx} in ${lg}`);
@@ -1456,7 +1470,7 @@ async function saveRanking() {
   m.classList.remove('ok'); m.textContent = 'Saving\u2026'; b.disabled = true;
   try {
     try { await dbCall('PATCH', dbBase() + '/settings', {rank, start: has ? start : null}); }
-    catch (e) { throw new Error(e.status >= 400 && e.status < 500 ? 'The database refused the change. Install the latest database rules (Settings > Database rules), then try again.' : friendly(e)); }
+    catch (e) { throw new Error(e.status >= 400 && e.status < 500 ? 'The database refused the change. Install the latest database rules (Settings > Database rules), then try again.' : friendly(e), {cause: e}); }
     const next = {...lgSettings, rank};
     if (has) next.start = start; else delete next.start;
     if (lg === league) { lgSettings = next; setlsl(lg, 'settings', next); }
@@ -1765,7 +1779,7 @@ function renderWizard(list) {
   const d = summaryOf(g);
   loadSummary(g);
   for (const n of [list[i + 1], list[i - 1]]) if (n) loadSummary(n);   // have the games either side ready
-  $('#summary').innerHTML = '';
+  $('#summary').replaceChildren();
   $('#games').classList.remove('stagger');
   const fresh = lastWz !== g.id; lastWz = g.id; animateList = true;
   if (wzKey !== wk()) { wzPct = null; wzKey = wk(); }                           // another week: no growing from the last one
@@ -1779,14 +1793,14 @@ function renderWizard(list) {
     `<div class="wzhead wznav"><button type="button" class="iconbtn" data-wznav="-1" aria-label="Previous game"${i === 0 ? ' disabled' : ''}>${ic('chev-l')}</button>` +
     `<div><b>Game ${i + 1} of ${total}</b><span>${kickoff(g)}</span></div>` +
     `<button type="button" class="iconbtn" data-wznav="1" aria-label="Next game"${i === total - 1 ? ' disabled' : ''}>${ic('chev-r')}</button></div>` +
-    `<div class="wzbar" role="progressbar" aria-label="Picked" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${done}"><span style="width:${from}%"></span></div>` +
+    `<progress class="wzbar" aria-label="Picked" max="${total || 1}" value="${from / 100 * total}"></progress>` +
     (tip ? `<div class="wztip">${ic('lock')}<span>Picks lock at kickoff. Until then, tap the other team to change one.</span><button type="button" class="iconbtn" data-tipx aria-label="Got it">${ic('x')}</button></div>` : '') +
     (navHint ? `<p class="wzcount">Swipe, or use \u2039 \u203A, to move between games</p>` : '') +
     (mineNow ? `<p class="wzhint">Your pick is in. Tap the other team to change it.</p>` : '') +
     (coach ? '<div class="coach" aria-hidden="true">Tap who you think wins</div>' : '') + `<div class="wzteams">${team('away')}<div class="wzat" aria-label="at">@</div>${team('home')}</div>` +
     (d ? probBox(g, d) + moreStats(g, d) : statsWait(g)) + '</div>' + clearLink();
   wzDir = 1;
-  if (from !== pct) requestAnimationFrame(() => requestAnimationFrame(() => { const b = $('#games .wzbar span'); if (b) b.style.width = pct + '%'; }));
+  if (from !== pct) requestAnimationFrame(() => requestAnimationFrame(() => { const b = $('#games .wzbar'); if (b) b.value = done; }));
 }
 // ---------------------------------------------------------------- your picks, one game at a time (once they're all made)
 // A card per game, in kickoff order, to swipe through: your team ringed in gold, a countdown (and the other team to
@@ -1820,7 +1834,7 @@ function rvCard(g) {
 }
 function renderReview() {
   const list = [...games].sort(byDate), ids = list.map(g => g.id), box = $('#games');
-  $('#summary').innerHTML = '';
+  $('#summary').replaceChildren();
   box.classList.remove('stagger');
   let w = 0, l = 0, n = 0;
   for (const g of list) { const o = outcome(profile, g); if (o !== 'N') n++; if (o === 'W') w++; if (o === 'L') l++; }
@@ -1977,14 +1991,14 @@ function renderPicks() {
   const anchor = listAnchor(); tapped = null;
   renderHowto(); renderWeekBanner();
   if (!profile && !profilesKnown) {                    // the player list is still on its way: placeholders, not "you're not on it"
-    $('#viewsw').classList.add('hide'); $('#allset').classList.add('hide'); $('#summary').innerHTML = '';
+    $('#viewsw').classList.add('hide'); $('#allset').classList.add('hide'); $('#summary').replaceChildren();
     $('#games').innerHTML = skel(6, 'sk-card', 'Loading'); return;
   }
   if (!profile) {
     $('#viewsw').classList.add('hide'); $('#allset').classList.add('hide');
     $('#summary').innerHTML = isAdmin() ? "Your name isn't on this league's player list yet. Add yourself in <b>Settings > Add a player</b> (tap your picture at the top) to make picks."
       : "Your name isn't on this league's player list yet, so you can't make picks. Ask your league's administrator to add you.";
-    $('#games').innerHTML = ''; return;
+    $('#games').replaceChildren(); return;
   }
   const own = mine(profile), openNow = games.filter(pickable);
   const hint = own ? 'Tap the team you think will win. Tap the other team to change a pick. Each pick locks when its game kicks off.' +
@@ -2046,8 +2060,8 @@ function renderScore() {
   if (games.length && !cols.some(picked)) {           // nobody has picked yet: the week's games, not a table of zeros
     $('#sctable').innerHTML = `<thead><tr><th>Game</th></tr></thead><tbody>${games.map(g => `<tr><td class="gm">${gameCell(g)}</td></tr>`).join('')}</tbody>`;
     $('#sctitle').innerHTML = `<h1>${esc(period.label)}</h1><span class="chip">No picks yet</span>`;
-    $('#leader').innerHTML = '';
-    $('#scnote').innerHTML = 'Picks show up here as people make them.'; $('#scextra').innerHTML = '';
+    $('#leader').replaceChildren();
+    $('#scnote').innerHTML = 'Picks show up here as people make them.'; $('#scextra').replaceChildren();
     return;
   }
   let rows = '';
@@ -2277,7 +2291,7 @@ function renderWinCard() {
   const box = $('#wincard'), w = reign.w, me = myProfile();
   const show = extra('card') && w && mode === 'nfl' && wk() !== w.key && weekOrder(wk()) > weekOrder(w.key) && wk().startsWith(season + '-') && !seen('wincard.' + w.key);
   const list = show ? weekGames(w.key) : [], end = Math.max(0, ...list.map(g => Date.parse(g.date) || 0));
-  if (!show || Date.now() - end > 4 * 86400e3) { box.innerHTML = ''; box.classList.add('hide'); return; }
+  if (!show || Date.now() - end > 4 * 86400e3) { box.replaceChildren(); box.classList.add('hide'); return; }
   const label = labelOf(w.key), one = w.names.length === 1 ? w.names[0] : null, n = list.filter(g => winner(g) && winner(g) !== 'TIE').length;
   const title = one ? (one === me ? `You won ${label}!` : `${one} won ${label}`) : `${andList(w.names.map(Who))} shared ${label}`;
   const run = one && extra('streaks') ? winStreaks(reign.winners).now[one] : 0, call = one ? bestCall(one, w.key) : null;
@@ -2357,7 +2371,7 @@ function renderRace(weeks, st, rk) {
   const box = $('#race'), me = myProfile(), pct = rk.mode === 'pct';
   const cols = weeks.map((k, i) => ({k, i})).filter(({k}) => weekGames(k).some(g => g.state === 'post'));
   const ranked = st.filter(s => s.c + s.l);
-  if (cols.length < 2 || ranked.length < 2) { box.innerHTML = ''; box.raceHtml = ''; return; }
+  if (cols.length < 2 || ranked.length < 2) { box.replaceChildren(); box.raceHtml = ''; return; }
   // each player's number after each week: the standings up to that week (null before a pct player's first week)
   const after = cols.map(({i}) => new Map(computeStandings(weeks.slice(0, i + 1), rk).st.map(s => [s.p, pct ? (s.of ? s.score : null) : s.score])));
   const series = ranked.map(s => ({p: s.p, v: after.map(m => m.get(s.p) ?? null)}));
@@ -2466,7 +2480,7 @@ function hallHtml(yrs) {
 }
 function renderPastSeasons() {
   const box = $('#pastseasons'), yrs = Object.keys(archives).sort((a, b) => b - a);
-  if (!yrs.length) { box.innerHTML = ''; return; }
+  if (!yrs.length) { box.replaceChildren(); return; }
   box.innerHTML = (extra('hall') ? hallHtml(yrs) : '') + '<div class="wzbox" style="margin:0 12px 12px"><h4>Past seasons</h4>' + yrs.map(y => {
     const a = archives[y] || {}, rows = a.rows || [], top = rows[0], rk = readRanking({rank: a.rank || {mode: 'total'}}), ch = champsOf(a);
     const head = `<b>${esc(y)}</b> ${ch.length ? `\u{1F3C6} ${esc(andList(ch))}` : top ? `Leader: ${esc(top.p)}` : ''}${a.cfpWinner ? ` \u2022 CFP bracket: ${esc(a.cfpWinner)}` : ''}`;
@@ -2560,7 +2574,7 @@ async function downloadCsv() {
 /** Trophy case: weekly wins, perfect weeks, the season's longest streak, the champion, and each week's winner. */
 function renderTrophies(st, winners, yr) {
   const box = $('#trophies');
-  if (!winners.length) { box.innerHTML = ''; return; }
+  if (!winners.length) { box.replaceChildren(); return; }
   const streak = Math.max(0, ...st.map(s => s.best)), champ = new Set(seasonOver(yr) ? champions(st) : []);   // standings are already in rank order
   const runs = extra('streaks') ? winStreaks(winners).best : {};
   const rows = st.filter(s => s.won || s.perfect || (streak && s.best === streak)).map(s => `<div class="tr"><b>${esc(s.p)}</b><span>` +
@@ -2573,7 +2587,7 @@ function renderTrophies(st, winners, yr) {
 /** "Your season": weekly correct picks as a bar chart, streaks, and the teams you pick best and worst. */
 function renderMyStats(weeks, row, rk) {
   const me = myProfile(), box = $('#mystats');
-  if (!me || !weeks.length) { box.innerHTML = ''; return; }
+  if (!me || !weeks.length) { box.replaceChildren(); return; }
   const perWeek = [], seq = [], teams = {};
   let c = 0, l = 0;
   for (const key of weeks) {
@@ -2590,7 +2604,7 @@ function renderMyStats(weeks, row, rk) {
     }
     perWeek.push({key, label: weekLabel(key), c: wc, n: wc + wl});
   }
-  if (!c && !l) { box.innerHTML = ''; return; }
+  if (!c && !l) { box.replaceChildren(); return; }
   let cur = 0, best = 0, run = 0;
   for (const r of seq) { run = r ? run + 1 : 0; best = Math.max(best, run); }
   for (let i = seq.length - 1; i >= 0 && seq[i] === seq[seq.length - 1]; i--) cur++;
@@ -2803,8 +2817,8 @@ function renderCfp() {
   if (cfp.tab === 'live') { renderCfpLive(); return; }
   box.innerHTML = cfp.tab === 'top' ? cfpTopHtml() : cfp.tab === 'br' ? cfpBracketHtml() : cfpBoardHtml();
   box.querySelectorAll('.tree').forEach(drawTreeLines);          // gold lines not drawn before draw themselves in
-  const wb = box.querySelector('.wzbar span[data-to]');               // the pick-one-at-a-time bar grows from where it was
-  if (wb) { cfp.barWas = +wb.dataset.to / 100; requestAnimationFrame(() => requestAnimationFrame(() => { wb.style.width = wb.dataset.to + '%'; })); }
+  const wb = box.querySelector('.wzbar[data-to]');                    // the pick-one-at-a-time bar grows from where it was
+  if (wb) { cfp.barWas = +wb.dataset.to / 11; requestAnimationFrame(() => requestAnimationFrame(() => { wb.value = +wb.dataset.to; })); }
   const tree = box.querySelector('.tree'), bar = box.querySelector('.roundbar');
   if (tree && bar) tree.addEventListener('scroll', () => {      // the round bar follows the bracket as it scrolls
     const cols = [...tree.querySelectorAll('.tcol')], at = cols.findIndex(c => c.offsetLeft + c.offsetWidth / 2 > tree.scrollLeft + 16);
@@ -3024,7 +3038,7 @@ function cfpWizardHtml() {
       `<span class="go">${picked ? 'YOUR PICK' : 'PICK'}</span></button>`;
   };
   return head + `<div class="wz"><div class="wzhead"><b>${esc(C.ROUND_NAMES[r])}</b><span>${esc(when)}</span></div>` +
-    `<div class="wzbar"><span style="width:${(cfp.barWas ?? n / 11) * 100}%" data-to="${n / 11 * 100}"></span></div>` +
+    `<progress class="wzbar" aria-label="Picked" max="11" value="${(cfp.barWas ?? n / 11) * 11}" data-to="${n}"></progress>` +
     `<p class="wzhint">${r ? 'Your winners from earlier rounds meet here. ' : ''}Tap the team you think will win.</p>` +
     `<div class="wzteams">${btn(left)}<div class="wzat">vs</div>${btn(right)}</div>` +
     (d === 'loading' ? skel(2, 'sk-box', 'Loading stats') : d === 'fail' ? '<div class="wzwait">Couldn\'t load stats from ESPN. Pull down to try again.</div>'
@@ -3881,7 +3895,7 @@ async function saveProfileEmail() {
   $('#pfemailbtn').disabled = true;
   try {
     try { await signIn(auth.user, pw); }                 // proves it's you (and refreshes this device's login)
-    catch (e) { throw new Error(/INVALID_LOGIN_CREDENTIALS|INVALID_PASSWORD/.test(e.message) ? 'Your current password is wrong.' : friendly(e)); }
+    catch (e) { throw new Error(/INVALID_LOGIN_CREDENTIALS|INVALID_PASSWORD/.test(e.message) ? 'Your current password is wrong.' : friendly(e), {cause: e}); }
     await saveOwnEmail($('#pfemail').value);
     savedEmail = $('#pfemail').value.trim(); emailEdited();
     $('#pfemailpw').value = ''; m.classList.add('ok'); m.textContent = 'Email saved.';
@@ -3900,7 +3914,7 @@ async function changePassword() {
     try {
       j = await authPost('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + encodeURIComponent(cfg.key),
         {email: auth.user + DOMAIN, password: cur, returnSecureToken: true});
-    } catch (e) { throw new Error(/INVALID_LOGIN_CREDENTIALS|INVALID_PASSWORD/.test(e.message) ? 'Your current password is wrong.' : friendly(e)); }
+    } catch (e) { throw new Error(/INVALID_LOGIN_CREDENTIALS|INVALID_PASSWORD/.test(e.message) ? 'Your current password is wrong.' : friendly(e), {cause: e}); }
     const k = await authPost('https://identitytoolkit.googleapis.com/v1/accounts:update?key=' + encodeURIComponent(cfg.key),
       {idToken: j.idToken, password: nw, returnSecureToken: true});
     auth = {user: auth.user, refresh: k.refreshToken || j.refreshToken, id: k.idToken || j.idToken, exp: Date.now() + (+k.expiresIn || 3600) * 1000};
@@ -3979,7 +3993,7 @@ function celebrate({icon, title, text, colors, logo}) {
 }
 $('#cele').addEventListener('click', e => {
   if (!e.target.closest('[data-celeok]')) return;
-  $('#cele').classList.add('hide'); $('#cele').innerHTML = '';
+  $('#cele').classList.add('hide'); $('#cele').replaceChildren();
   setTimeout(() => { if (screen === 'app' && mode === 'nfl') renderStandings(); }, 400);   // a celebration that waited its turn
 });
 /** After the latest week is final: a perfect week, or winning it, gets a celebration (once, and only within a week). */
@@ -4234,7 +4248,7 @@ $('#sheet').addEventListener('input', e => { if (e.target.id === 'srchin') rende
 $('#sheet').addEventListener('keydown', e => {
   if (!$('#srchres')) return;
   const rows = [...document.querySelectorAll('#srchres .srow')], at = rows.indexOf(document.activeElement);
-  if (e.target.id === 'srchin' && e.key === 'Enter') { e.preventDefault(); runSearch(0); return; }
+  if (e.target.id === 'srchin' && enterKey(e)) { e.preventDefault(); runSearch(0); return; }
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     if (!rows.length || (e.target.id !== 'srchin' && at < 0)) return;
     e.preventDefault();
@@ -4281,7 +4295,7 @@ function backStep(run) {
   const go = f => { if (run) f(); return true; };
   if (screen !== 'app') return false;
   if ($('#ask').open) return go(() => ask.done(false));
-  if (!$('#cele').classList.contains('hide')) return go(() => { $('#cele').classList.add('hide'); $('#cele').innerHTML = ''; });
+  if (!$('#cele').classList.contains('hide')) return go(() => { $('#cele').classList.add('hide'); $('#cele').replaceChildren(); });
   if (sheetOpen()) return go(closeSheet);
   const tab = TABS.find(n => !$('#' + n).classList.contains('hide'));
   if ((tab === 'prof' || tab === 'admin') && setPage) return go(() => openProfile());   // a Settings page: back to Settings
@@ -4370,7 +4384,7 @@ function renderNamesAdmin() {
   $('#tndef').innerHTML = opts('Regular names', c.def && teamNames[c.def] ? c.def : '');
   $('#tnforce').innerHTML = opts('Nobody: players choose their own', c.force && teamNames[c.force] ? c.force : '');
 }
-const tnErr = e => new Error(e.status >= 400 && e.status < 500 ? 'The database refused the change. Install the latest database rules (Settings > Database rules), then try again.' : friendly(e));
+const tnErr = e => new Error(e.status >= 400 && e.status < 500 ? 'The database refused the change. Install the latest database rules (Settings > Database rules), then try again.' : friendly(e), {cause: e});
 async function tnCall(method, path, body) {
   try { return await dbCall(method, dbBase() + path, body); } catch (e) { throw tnErr(e); }
 }
@@ -4432,7 +4446,7 @@ function tnHtml() {
   const {id, i} = tnEdit, tm = NFL_TEAMS[i], info = nflTeams[tm.abbr] || {}, real = info.name || tm.abbr;
   const val = String((((teamNames[id] || {}).teams) || {})[tm.abbr] || '');
   return `<div class="tned" style="--c:${esc(info.color || '#334155')}">` +
-    `<div class="tnpos"><b>${esc(tm.div)}</b><span>${i + 1} of 32</span></div><div class="wzbar"><span style="width:${(i + 1) / 32 * 100}%"></span></div>` +
+    `<div class="tnpos"><b>${esc(tm.div)}</b><span id="tnof">${i + 1} of 32</span></div><progress class="wzbar" aria-labelledby="tnof" max="32" value="${i + 1}"></progress>` +
     `<div class="tnteam" data-abbr="${esc(tm.abbr)}"><img src="${esc(L(nflLogo(tm.abbr)))}" alt="${esc(real)}"></div>` +    // just the logo
     `<label for="tnin" class="tnlabel">Custom name</label>` +
     `<input id="tnin" type="text" value="${esc(val)}" placeholder="Blank keeps the real name" autocomplete="off" autocapitalize="words" enterkeyhint="${i === 31 ? 'done' : 'next'}">` +
@@ -4473,7 +4487,7 @@ $('#sheet').addEventListener('input', e => {
   tnEdit.pending = {id: tnEdit.id, abbr: NFL_TEAMS[tnEdit.i].abbr, value: e.target.value};
   $('#tnsave').textContent = ''; clearTimeout(tnTimer); tnTimer = setTimeout(tnSave, 600);
 });
-$('#sheet').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'tnin') { e.preventDefault(); tnStep(1); } });
+$('#sheet').addEventListener('keydown', e => { if (enterKey(e) && e.target.id === 'tnin') { e.preventDefault(); tnStep(1); } });
 $('#tnbox').addEventListener('click', e => {
   const t = e.target.closest('[data-tnedit],[data-tnren],[data-tndup],[data-tndel],#tnadd');
   if (!t) return;
@@ -4483,7 +4497,7 @@ $('#tnbox').addEventListener('click', e => {
   else if (t.dataset.tndup) newNamesProfile(t.dataset.tndup);
   else if (t.dataset.tndel) deleteNamesProfile(t.dataset.tndel);
 });
-$('#tnnew').addEventListener('keydown', e => { if (e.key === 'Enter') newNamesProfile(); });
+$('#tnnew').addEventListener('keydown', e => { if (enterKey(e)) newNamesProfile(); });
 $('#tn-on').addEventListener('change', e => saveNamesCfg({on: e.target.checked}, `${e.target.checked ? 'Turned on' : 'Turned off'} custom team names`));
 $('#tndef').addEventListener('change', e => saveNamesCfg({def: e.target.value}, `Set the league's default team names to "${e.target.value ? teamNames[e.target.value].name : 'Regular names'}"`));
 $('#tnforce').addEventListener('change', e => saveNamesCfg({force: e.target.value}, e.target.value ? `Made everyone use the team names "${teamNames[e.target.value].name}"` : 'Let players choose their own team names'));
@@ -4634,7 +4648,7 @@ $('#howto').addEventListener('click', e => {
   if (e.target.closest('[data-howto]')) { markSeen('howto'); renderHowto(); resetWizard(); renderPicks(); window.scrollTo(0, 0); return; }
   const h = e.target.closest('[data-help]'); if (h) openHelp(h.dataset.help);
 });
-$('#offer').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'offeremail') { const b = $('#offer [data-offer="email"]'); if (b) b.click(); } });
+$('#offer').addEventListener('keydown', e => { if (enterKey(e) && e.target.id === 'offeremail') { const b = $('#offer [data-offer="email"]'); if (b) b.click(); } });
 $('#offer').addEventListener('click', async e => {
   const o = e.target.closest('[data-offer]');
   if (!o) return;
@@ -4702,7 +4716,7 @@ $('#sheet').addEventListener('click', e => {
     $('#sheetbody').innerHTML = compareHtml(comparing.other, comparing.key);
   }
 });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#ask').open) { if (!$('#cele').classList.contains('hide')) { $('#cele').classList.add('hide'); $('#cele').innerHTML = ''; } else closeSheet(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#ask').open) { if (!$('#cele').classList.contains('hide')) { $('#cele').classList.add('hide'); $('#cele').replaceChildren(); } else closeSheet(); } });
 document.addEventListener('keydown', e => {             // while a sheet is open, Tab stays inside it
   if (e.key !== 'Tab' || !sheetOpen() || $('#ask').open) return;
   const f = [...$('#sheet .sheetbox').querySelectorAll('button, [href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])')].filter(x => !x.disabled && x.offsetParent !== null);
@@ -4732,7 +4746,7 @@ $('#sttable').addEventListener('click', e => { const b = e.target.closest('[data
 $('#wknext').onclick = () => setPeriod(PERIODS.indexOf(period) + 1, 1);
 document.querySelectorAll('.ptabs [data-ptab]').forEach(b => b.onclick = () => { if (b.dataset.ptab === 'admin') showTab('admin'); else openProfile(); });
 $('#elist').addEventListener('change', e => { const i = e.target.closest('[data-email]'); if (i) saveEmail(i); });
-$('#elist').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('[data-email]')) e.target.blur(); });
+$('#elist').addEventListener('keydown', e => { if (enterKey(e) && e.target.matches('[data-email]')) e.target.blur(); });
 $('#testmail').onclick = sendTestEmail;
 $('#ns-save').onclick = saveNotify;
 const saveNotifySoon = soon(saveNotify, 600);
@@ -4752,7 +4766,7 @@ $('#rksave').addEventListener('click', saveRanking);
 $('#fxbox').addEventListener('change', e => { if (e.target.matches('[data-fx]')) saveFx(e.target); });
 $('#admbox').addEventListener('change', e => { if (e.target.matches('[data-cx]')) saveCx(e.target); });
 $('#rulesbtn').onclick = async () => { if (await ask('Install the latest rules?', 'This replaces the database rules in Firebase with the ones that came with this version of the app.', {ok: 'Install'})) checkRules(true); };
-$('#newdb').addEventListener('keydown', e => { if (e.key === 'Enter') createDatabase(); });
+$('#newdb').addEventListener('keydown', e => { if (enterKey(e)) createDatabase(); });
 $('#ns-now').onclick = sendReminderNow;
 $('#ns-leads').addEventListener('click', e => {
   const b = e.target.closest('[data-lead]'); if (!b) return;
@@ -4763,7 +4777,7 @@ $('#ns-leads').addEventListener('click', e => {
 $('#plist').addEventListener('click', e => { const m = e.target.closest('[data-pmenu]'); if (m) openPlayerMenu(m.dataset.pmenu); });
 $('#forgotbtn').onclick = () => { const f = $('#forgot'); f.classList.toggle('hide'); if (!f.classList.contains('hide')) { $('#fguser').value = $('#lguser').value; $('#fguser').focus(); } };
 $('#fgbtn').onclick = requestReset;
-$('#fguser').addEventListener('keydown', e => { if (e.key === 'Enter') requestReset(); });
+$('#fguser').addEventListener('keydown', e => { if (enterKey(e)) requestReset(); });
 $('#rpbtn').onclick = finishReset;
 /** Fetches everything on screen again (pull down at the top of the page, or Try again on the banner). */
 function refreshNow() {
@@ -4904,8 +4918,8 @@ $('#sttitle').addEventListener('change', e => {
   renderStandings(); loadSeason(true);
 });
 $('#lgbtn').onclick = doLogin;
-$('#lgpass').addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
-$('#lguser').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#lgpass').focus(); } });
+$('#lgpass').addEventListener('keydown', e => { if (enterKey(e)) doLogin(); });
+$('#lguser').addEventListener('keydown', e => { if (enterKey(e)) { e.preventDefault(); $('#lgpass').focus(); } });
 /** Every password box back to dots (after it's been saved, or when the page opens again). */
 function hidePasswords() {
   document.querySelectorAll('[data-show]').forEach(b => { const i = document.getElementById(b.dataset.show); if (i) i.type = 'password';
@@ -4934,13 +4948,13 @@ $('#livebox').addEventListener('click', e => {
 });
 $('#pfemailbtn').onclick = saveProfileEmail;
 $('#pfemail').addEventListener('input', emailEdited);
-$('#pfemail').addEventListener('keydown', e => { if (e.key === 'Enter' && emailEdited()) $('#pfemailpw').focus(); });
-$('#pfemailpw').addEventListener('keydown', e => { if (e.key === 'Enter') saveProfileEmail(); });
+$('#pfemail').addEventListener('keydown', e => { if (enterKey(e) && emailEdited()) $('#pfemailpw').focus(); });
+$('#pfemailpw').addEventListener('keydown', e => { if (enterKey(e)) saveProfileEmail(); });
 $('#pfpassbtn').onclick = changePassword;
 $('#pushbtn').onclick = togglePush;
 $('#pushtest').onclick = testPush;
 $('#nebtn').onclick = submitNeedEmail;
-$('#neemail').addEventListener('keydown', e => { if (e.key === 'Enter') submitNeedEmail(); });
+$('#neemail').addEventListener('keydown', e => { if (enterKey(e)) submitNeedEmail(); });
 $('#nelogout').onclick = () => { clearLocalData(); logout(''); };
 $('#neskip').onclick = () => { setLS('emailskip.' + auth.user, Date.now()); afterLogin(); };   // asked again in 30 days; Profile has the email too
 $('#acctlogout').onclick = manualLogout;
