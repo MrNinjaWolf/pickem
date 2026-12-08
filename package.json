@@ -9,7 +9,7 @@
     "test:rules": "firebase emulators:exec --only database --project demo-pickem \"node --test tests/rules/rules.test.mjs\""
   },
   "dependencies": {
-    "@netlify/blobs": "8.2.0",
+    "@netlify/blobs": "11.1.12",
     "nodemailer": "10.6.2",
     "web-push": "3.6.7"
   }
